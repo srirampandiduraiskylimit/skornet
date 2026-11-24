@@ -1,4 +1,4 @@
-import { useCallback, useState, useMemo } from 'react'
+import { useCallback, useState, useMemo, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
     Activity,
@@ -25,6 +25,8 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { initialOwners, initials, jobCode, type Owner } from '../utils/owner.shared'
+import { getJobsService } from '../services/work.service'
+import { getTechniciansService } from '../services/technician.service'
 import { technicians } from './TechnicianList'
 import type { Technician } from './TechnicianList'
 import AddTechnicianModal from './AddTechnicianPage'
@@ -758,7 +760,7 @@ function OwnerDashboard() {
 
     const handleAddTechnician = (f: TechnicianForm, drafts: DocDraft[], createdFromApi?: ApiTechnician) => {
         const now = new Date().toISOString()
-        const nextId = createdFromApi?.id ?? (Math.max(0, ...technicians.map((t) => t.id)) + 1)
+        const nextId = createdFromApi?.id ?? (Math.max(0, ...technicians.map((t) => Number(t.id) || 0)) + 1)
         const created: Technician = {
             id: nextId,
             ownerId: Number(f.ownerId || currentOwner.id),
@@ -768,26 +770,26 @@ function OwnerDashboard() {
             email: createdFromApi?.email_address ?? (f.email || null),
             dateOfBirth: createdFromApi?.date_of_birth ?? (f.dateOfBirth || null),
             gender: f.gender || null,
-            residentialAddress: f.residentialAddress || f.addressLine || null,
+            residentialAddress: f.address || null,
             specializations: f.specializations && f.specializations.length > 0 ? f.specializations : ['Repair'],
             experienceYears: f.experienceYears === '' ? null : Number(f.experienceYears),
-            aadhaarNumber: f.aadhaarNumber || null,
-            preferredWorkingArea: f.preferredWorkingArea || null,
-            isActive: f.isActive,
+            aadhaarNumber: null,
+            preferredWorkingArea: null,
+            isActive: Boolean(f.availabilityStatus !== 'inactive'),
             verificationStatus: 'pending',
             verifiedAt: null,
             rejectionReason: null,
-            addressLine: f.residentialAddress || f.addressLine || null,
+            addressLine: f.address || null,
             city: f.city || null,
             state: f.state || null,
-            pincode: f.pincode || null,
-            isAvailable: f.isAvailable,
+            pincode: f.postalCode || null,
+            isAvailable: Boolean(f.availabilityStatus === 'available'),
             lastLatitude: null,
             lastLongitude: null,
             lastLocationAt: null,
             createdAt: now,
             documents: drafts.map((d, i) => ({
-                id: 1000 + i + nextId,
+                id: Date.now() + i,
                 documentType: d.documentType,
                 documentNumber: d.documentNumber || null,
                 status: 'pending',
@@ -1603,6 +1605,7 @@ function OwnerDashboard() {
                     existingUsernames={technicians.map((t) => t.username)}
                     onCancel={closeAddTech}
                     onSave={handleAddTechnician}
+                    asModal={true}
                 />
             )}
         </div>
@@ -1615,14 +1618,83 @@ function OwnerDashboard() {
 
 function AdminDashboard() {
     const navigate = useNavigate()
+    const { isSuperAdmin } = useAuth()
     const { owners, technicians, pendingDocuments, jobs } = platformData
 
-    const completionRate = percent(jobs.completed, jobs.total)
+    const [liveJobStats, setLiveJobStats] = useState<JobStats>(jobs)
+    const [liveTechStats, setLiveTechStats] = useState<PeopleStats>(technicians)
+
+    useEffect(() => {
+        let active = true
+        async function fetchLiveDashboard() {
+            try {
+                const [jobsRes, techsRes] = await Promise.allSettled([
+                    getJobsService({ page: 1, size: 15, page_size: 15 }),
+                    getTechniciansService({ page: 1, page_size: 15, size: 15 }),
+                ])
+                if (!active) return
+
+                if (jobsRes.status === 'fulfilled') {
+                    const jobsResult = jobsRes.value
+                    const jobsList = jobsResult.jobs || jobsResult.items || []
+
+                    if (jobsList.length > 0) {
+                        const total = jobsResult.total || jobsList.length
+                        const open = jobsList.filter(
+                            (j) =>
+                                (j.status || '').toLowerCase() === 'open' ||
+                                (j.status || '').toLowerCase() === 'pending',
+                        ).length
+                        const inProgress = jobsList.filter(
+                            (j) => (j.status || '').toLowerCase() === 'in_progress',
+                        ).length
+                        const completed = jobsList.filter(
+                            (j) => (j.status || '').toLowerCase() === 'completed',
+                        ).length
+                        const overdue = jobsList.filter(
+                            (j) =>
+                                (j.status || '').toLowerCase() === 'overdue' ||
+                                (j.status || '').toLowerCase() === 'cancelled',
+                        ).length
+                        setLiveJobStats({
+                            total,
+                            open,
+                            inProgress,
+                            completed,
+                            overdue,
+                        })
+                    }
+                }
+
+                if (techsRes.status === 'fulfilled') {
+                    const techsResult = techsRes.value
+                    const techs = techsResult.technicians || techsResult.items || []
+                    const total = techsResult.total || techs.length
+                    const activeCount = techs.filter((t) => t.is_active !== false).length
+                    setLiveTechStats({
+                        total: total || techs.length,
+                        active: activeCount,
+                        inactive: (total || techs.length) - activeCount,
+                    })
+                }
+            } catch {
+                // fall back to default stats
+            }
+        }
+        void fetchLiveDashboard()
+        return () => {
+            active = false
+        }
+    }, [])
+
+    const activeJobs = liveJobStats
+    const activeTechs = liveTechStats
+    const completionRate = percent(activeJobs.completed, activeJobs.total)
 
     const jobBreakdown = [
         {
             label: 'Completed',
-            value: jobs.completed,
+            value: activeJobs.completed,
             icon: CheckCircle2,
             bar: 'bg-primary',
             text: 'text-primary',
@@ -1633,7 +1705,7 @@ function AdminDashboard() {
         },
         {
             label: 'Open',
-            value: jobs.open,
+            value: activeJobs.open,
             icon: Clock,
             bar: 'bg-secondary',
             text: 'text-secondary',
@@ -1644,7 +1716,7 @@ function AdminDashboard() {
         },
         {
             label: 'In progress',
-            value: jobs.inProgress,
+            value: activeJobs.inProgress,
             icon: Activity,
             bar: 'bg-accent',
             text: 'text-accent',
@@ -1655,7 +1727,7 @@ function AdminDashboard() {
         },
         {
             label: 'Overdue',
-            value: jobs.overdue,
+            value: activeJobs.overdue,
             icon: AlertTriangle,
             bar: 'bg-primary-hover',
             text: 'text-primary-hover',
@@ -1686,24 +1758,44 @@ function AdminDashboard() {
                 </div>
             </div>
 
-            {/* Owners & Technicians Dual Command Grid */}
+            {/* Command Grid: Super Admin sees Owners + Technicians; Admin sees Work Orders + Technicians */}
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                <CompactPeoplePanel
-                    title="Owners"
-                    stats={owners}
-                    icon={Users}
-                    accentColor="text-primary"
-                    accentBg="bg-primary-light"
-                    gaugeColor="text-primary"
-                    barColor="bg-primary"
-                    badgeBg="bg-primary-light text-primary ring-primary/20"
-                    activeDotClass="bg-primary"
-                    subtitle="Platform accounts"
-                    onClick={() => navigate('/owner')}
-                />
+                {isSuperAdmin ? (
+                    <CompactPeoplePanel
+                        title="Owners"
+                        stats={owners}
+                        icon={Users}
+                        accentColor="text-primary"
+                        accentBg="bg-primary-light"
+                        gaugeColor="text-primary"
+                        barColor="bg-primary"
+                        badgeBg="bg-primary-light text-primary ring-primary/20"
+                        activeDotClass="bg-primary"
+                        subtitle="Platform accounts"
+                        onClick={() => navigate('/owner')}
+                    />
+                ) : (
+                    <CompactPeoplePanel
+                        title="Work Orders"
+                        stats={{
+                            total: activeJobs.total,
+                            active: activeJobs.inProgress + activeJobs.open,
+                            inactive: activeJobs.completed,
+                        }}
+                        icon={Briefcase}
+                        accentColor="text-primary"
+                        accentBg="bg-primary-light"
+                        gaugeColor="text-primary"
+                        barColor="bg-primary"
+                        badgeBg="bg-primary-light text-primary ring-primary/20"
+                        activeDotClass="bg-primary"
+                        subtitle="Live dispatched work orders"
+                        onClick={() => navigate('/work')}
+                    />
+                )}
                 <CompactPeoplePanel
                     title="Technicians"
-                    stats={technicians}
+                    stats={activeTechs}
                     icon={Wrench}
                     accentColor="text-secondary"
                     accentBg="bg-neutral-light"

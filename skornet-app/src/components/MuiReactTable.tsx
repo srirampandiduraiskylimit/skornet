@@ -113,7 +113,7 @@ export default function MuiReactTable<T>({
     actions,
     initialSortColumn,
     initialSortDirection,
-    pageSizeOptions = [5, 10, 20, 50],
+    pageSizeOptions = [5, 10, 15],
     initialPageSize = 10,
     enableGlobalFilter = true,
     enableColumnFilters = true,

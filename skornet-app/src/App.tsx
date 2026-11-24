@@ -1,5 +1,3 @@
-
-import type { ReactNode } from 'react'
 import {
   BrowserRouter,
   Navigate,
@@ -10,39 +8,18 @@ import {
 import MainLayout from './layouts/MainLayout'
 import Dashboard from './pages/Dashboard'
 import OwnerDetails from './pages/OwnerDetails'
+import UsersPage from './pages/UsersPage'
 import TechnicianList from './pages/TechnicianList'
 import WorkList from './pages/WorkList'
+import TransferWorkPage from './pages/TransferWorkPage'
 import LoginPage from './pages/LoginPage'
 import ResetPasswordPage from './pages/ResetPasswordPage'
-import { AuthProvider, useAuth } from './context/AuthContext'
-
+import ChangePasswordPage from './pages/ChangePasswordPage'
+import AccessDeniedPage from './pages/AccessDeniedPage'
 import AddOwnerPage from './pages/AddOwnerPage'
-
-function ProtectedLayout() {
-  const { user } = useAuth()
-  if (!user) {
-    return <Navigate to="/login" replace />
-  }
-  return <MainLayout />
-}
-
-function OwnerRoute({ children }: { children: ReactNode }) {
-  const { isOwner } = useAuth()
-  if (!isOwner) {
-    return <Navigate to="/dashboard" replace />
-  }
-  return <>{children}</>
-}
-
-function AdminRoute({ children }: { children: ReactNode }) {
-  const { isSuperAdmin } = useAuth()
-  if (!isSuperAdmin) {
-    return <Navigate to="/dashboard" replace />
-  }
-  return <>{children}</>
-}
-
-// Dashboard route accessible for all authenticated roles (Admin and Owner)
+import AddTechnicianPage from './pages/AddTechnicianPage'
+import ProtectedRoute from './components/ProtectedRoute'
+import { AuthProvider } from './context/AuthContext'
 
 export default function App() {
   return (
@@ -55,29 +32,56 @@ export default function App() {
           />
           <Route path="login" element={<LoginPage />} />
           <Route path="register" element={<AddOwnerPage />} />
+          <Route path="register-owner" element={<AddOwnerPage />} />
+          <Route path="register/owner" element={<AddOwnerPage />} />
+          <Route path="register-technician" element={<AddTechnicianPage />} />
+          <Route path="register/technician" element={<AddTechnicianPage />} />
           <Route path="reset-password" element={<ResetPasswordPage />} />
           <Route path="forgot-password" element={<ResetPasswordPage />} />
-          <Route path="change-password" element={<ResetPasswordPage />} />
+          <Route path="change-password" element={<ChangePasswordPage />} />
+          <Route path="access-denied" element={<AccessDeniedPage />} />
 
-          <Route element={<ProtectedLayout />}>
+          {/* Authenticated Application Shell */}
+          <Route
+            element={
+              <ProtectedRoute>
+                <MainLayout />
+              </ProtectedRoute>
+            }
+          >
             <Route path="dashboard" element={<Dashboard />} />
             <Route
               path="owner"
               element={
-                <AdminRoute>
+                <ProtectedRoute allowedRoles={['super_admin', 'superadmin']}>
                   <OwnerDetails />
-                </AdminRoute>
+                </ProtectedRoute>
               }
+            />
+            <Route
+              path="users"
+              element={
+                <ProtectedRoute allowedRoles={['super_admin', 'superadmin']}>
+                  <UsersPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="super-admin/technicians"
+              element={
+                <ProtectedRoute allowedRoles={['super_admin', 'superadmin']}>
+                  <TechnicianList isSuperAdminView={true} />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="super-admin-technicians"
+              element={<Navigate to="/super-admin/technicians" replace />}
             />
             <Route path="technician" element={<TechnicianList />} />
-            <Route
-              path="work"
-              element={
-                <OwnerRoute>
-                  <WorkList />
-                </OwnerRoute>
-              }
-            />
+            <Route path="work" element={<WorkList />} />
+            <Route path="transfers" element={<TransferWorkPage />} />
+            <Route path="transfer-work" element={<TransferWorkPage />} />
           </Route>
 
           <Route path="*" element={<Navigate to="/login" replace />} />

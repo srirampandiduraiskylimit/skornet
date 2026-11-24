@@ -1,8 +1,9 @@
 
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import {
+    CheckCircle2,
     Eye,
     EyeOff,
     Loader2,
@@ -23,13 +24,13 @@ const HERO_IMAGE = loginHero
 const LOGO = skornet
 
 type Credentials = {
-    username: string
+    email: string
     password: string
     remember: boolean
 }
 
 type Errors = Partial<
-    Record<'username' | 'password' | 'form', string>
+    Record<'email' | 'password' | 'form', string>
 >
 
 const inputClass = (hasError?: string) =>
@@ -40,16 +41,38 @@ const inputClass = (hasError?: string) =>
 
 export default function LoginPage() {
     const navigate = useNavigate()
+    const location = useLocation()
+    const locationState = location.state as { successNotice?: string } | null
     const { user, login } = useAuth()
 
+    const [successNotice, setSuccessNotice] = useState<string | null>(
+        locationState?.successNotice || null,
+    )
+
     useEffect(() => {
-        if (user) {
-            navigate('/dashboard', { replace: true })
+        if (locationState?.successNotice) {
+            setSuccessNotice(locationState.successNotice)
         }
-    }, [user, navigate])
+    }, [locationState?.successNotice])
+
+    useEffect(() => {
+        // If there is an incoming success notice (e.g. from password update or sign out),
+        // stay on the login page so the user can enter their new password.
+        if (locationState?.successNotice) {
+            return
+        }
+
+        if (user) {
+            if (user.must_change_password) {
+                navigate('/change-password', { replace: true })
+            } else {
+                navigate('/dashboard', { replace: true })
+            }
+        }
+    }, [user, navigate, locationState?.successNotice])
 
     const [form, setForm] = useState<Credentials>({
-        username: '',
+        email: '',
         password: '',
         remember: false,
     })
@@ -79,11 +102,12 @@ export default function LoginPage() {
 
     const submit = async (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault()
+        setSuccessNotice(null)
 
         const found: Errors = {}
 
-        if (!form.username.trim()) {
-            found.username = 'Enter your email'
+        if (!form.email.trim()) {
+            found.email = 'Enter your email'
         }
 
         if (!form.password) {
@@ -97,13 +121,17 @@ export default function LoginPage() {
         try {
             setLoading(true)
 
-            await login(
-                form.username.trim(),
+            const sessionUser = await login(
+                form.email.trim(),
                 form.password,
                 form.remember,
             )
 
-            navigate('/dashboard', { replace: true })
+            if (sessionUser.must_change_password) {
+                navigate('/change-password', { replace: true })
+            } else {
+                navigate('/dashboard', { replace: true })
+            }
         } catch (error: unknown) {
             setErrors({
                 form:
@@ -170,7 +198,7 @@ export default function LoginPage() {
                         </h1>
 
                         <p className="mt-1 text-sm text-muted">
-                            Sign in with your username and password.
+                            Sign in with your email and password.
                         </p>
                     </div>
 
@@ -179,6 +207,17 @@ export default function LoginPage() {
                         noValidate
                         className="mt-6 space-y-4"
                     >
+                        {/* Success notice */}
+                        {successNotice && (
+                            <div
+                                role="status"
+                                className="flex items-center gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-semibold text-emerald-700"
+                            >
+                                <CheckCircle2 size={16} className="shrink-0 text-emerald-600" />
+                                <span>{successNotice}</span>
+                            </div>
+                        )}
+
                         {/* API error */}
                         {errors.form && (
                             <div
@@ -190,10 +229,10 @@ export default function LoginPage() {
                             </div>
                         )}
 
-                        {/* Username / Email */}
+                        {/* Email */}
                         <label className="block">
                             <span className="mb-1 block text-xs font-semibold text-text">
-                                Email or Username
+                                Email
                             </span>
 
                             <div className="relative">
@@ -204,32 +243,32 @@ export default function LoginPage() {
 
                                 <input
                                     type="text"
-                                    name="username"
-                                    className={inputClass(errors.username)}
-                                    value={form.username}
+                                    name="email"
+                                    className={inputClass(errors.email)}
+                                    value={form.email}
                                     onChange={(e) =>
-                                        set('username', e.target.value)
+                                        set('email', e.target.value)
                                     }
                                     placeholder="Enter your email"
-                                    autoComplete="username"
+                                    autoComplete="email"
                                     autoCapitalize="none"
                                     autoFocus
-                                    aria-invalid={Boolean(errors.username)}
+                                    aria-invalid={Boolean(errors.email)}
                                     aria-describedby={
-                                        errors.username
-                                            ? 'username-error'
+                                        errors.email
+                                            ? 'email-error'
                                             : undefined
                                     }
                                     disabled={loading}
                                 />
                             </div>
 
-                            {errors.username && (
+                            {errors.email && (
                                 <span
-                                    id="username-error"
+                                    id="email-error"
                                     className="mt-1 block text-[11px] font-medium text-primary-hover"
                                 >
-                                    {errors.username}
+                                    {errors.email}
                                 </span>
                             )}
                         </label>
@@ -343,17 +382,24 @@ export default function LoginPage() {
                     </form>
 
                     {/* Registration */}
-                    <div className="mt-6 border-t border-border/70 pt-4 text-center">
+                    <div className="mt-6 border-t border-border/70 pt-4 text-center space-y-2">
                         <p className="text-xs text-muted">
                             New business partner?{' '}
-
-                            <button
-                                type="button"
-                                onClick={() => navigate('/register')}
-                                className="font-bold text-primary underline-offset-2 hover:underline"
+                            <Link
+                                to="/register"
+                                className="font-bold text-primary underline-offset-2 hover:underline cursor-pointer"
                             >
                                 Register as Owner
-                            </button>
+                            </Link>
+                        </p>
+                        <p className="text-xs text-muted">
+                            Looking to join as technician?{' '}
+                            <Link
+                                to="/register-technician"
+                                className="font-bold text-primary underline-offset-2 hover:underline cursor-pointer"
+                            >
+                                Register as Technician
+                            </Link>
                         </p>
                     </div>
                 </div>

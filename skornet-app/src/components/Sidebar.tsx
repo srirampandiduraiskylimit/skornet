@@ -2,11 +2,14 @@
 import { NavLink } from 'react-router-dom'
 import {
     LayoutDashboard,
+    Building2,
     Users,
     X,
     Wrench,
     Briefcase,
+    ArrowRightLeft,
     LogOut,
+    ShieldCheck,
 } from 'lucide-react'
 import skornetLogo from '../assets/skornet.jpeg'
 import { useAuth } from '../context/AuthContext'
@@ -17,13 +20,20 @@ interface SidebarProps {
 }
 
 export default function Sidebar({ open, onClose }: SidebarProps) {
-    const { user, isOwner, isSuperAdmin, logout } = useAuth()
+    const { user, isOwner, isSuperAdmin, isAdmin, logout } = useAuth()
 
     const menuItems = [
         { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
-        ...(isSuperAdmin ? [{ name: 'Owners', path: '/owner', icon: Users }] : []),
+        ...(isSuperAdmin
+            ? [
+                  { name: 'Owners', path: '/owner', icon: Building2 },
+                  { name: 'Users', path: '/users', icon: Users },
+                  { name: 'Super Admin Technicians', path: '/super-admin/technicians', icon: ShieldCheck },
+              ]
+            : []),
         { name: isOwner ? 'My Technicians' : 'Technicians', path: '/technician', icon: Wrench },
-        ...(isOwner ? [{ name: 'My Work Orders', path: '/work', icon: Briefcase }] : []),
+        { name: isOwner ? 'My Work Orders' : 'Work Orders', path: '/work', icon: Briefcase },
+        { name: 'Transfer Work', path: '/transfers', icon: ArrowRightLeft },
     ]
 
     return (
@@ -85,7 +95,7 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
                                 {user?.full_name || user?.fullName || 'User'}
                             </p>
                             <span className="inline-block text-[10px] font-semibold text-primary uppercase tracking-wider">
-                                {isSuperAdmin ? 'Platform Admin' : isOwner ? 'Owner' : (user?.role || 'User')}
+                                {isSuperAdmin ? 'Super Admin' : isAdmin ? 'Admin' : isOwner ? 'Owner' : (user?.role || 'User')}
                             </span>
                         </div>
                         <button

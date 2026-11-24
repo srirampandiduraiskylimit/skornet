@@ -108,10 +108,11 @@ export default function ChangePasswordModal({
 
         try {
             setLoading(true)
-            await resetPassword({
-                old_password: oldPassword,
+            const res = await resetPassword({
+                current_password: oldPassword,
                 new_password: newPassword,
             }, activeToken)
+            setPromptMessage(res?.message || 'Password changed successfully. Please log in again.')
             setSuccess(true)
 
             setTimeout(() => {
@@ -120,9 +121,9 @@ export default function ChangePasswordModal({
                 setOldPassword('')
                 setNewPassword('')
                 setConfirmPassword('')
-                if (onSuccess) onSuccess()
-                if (onClose) onClose()
-            }, 1500)
+                onSuccess?.()
+                logout()
+            }, 2000)
         } catch (err: unknown) {
             setError(
                 err instanceof Error
@@ -172,11 +173,21 @@ export default function ChangePasswordModal({
                                 <CheckCircle2 size={32} />
                             </div>
                             <h3 className="text-base font-bold text-text">
-                                Password Updated Successfully!
+                                Password Changed Successfully!
                             </h3>
-                            <p className="text-xs text-muted">
-                                Your temporary password has been changed. You can now use all platform features.
+                            <p className="text-xs font-semibold text-emerald-700">
+                                {promptMessage || 'Password changed successfully. Please log in again.'}
                             </p>
+                            <p className="text-[11px] text-muted">
+                                Redirecting to sign in page...
+                            </p>
+                            <button
+                                type="button"
+                                onClick={() => logout()}
+                                className="mt-2 inline-flex items-center justify-center rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover"
+                            >
+                                Log in again
+                            </button>
                         </div>
                     ) : (
                         <form onSubmit={handleSubmit} noValidate className="space-y-4">

@@ -5,323 +5,236 @@ import {
     AlertTriangle,
     ArrowLeft,
     Briefcase,
-    Calendar,
-    Check,
-    ChevronDown,
-    ChevronUp,
-    FileText,
-    MapPin,
-    Phone,
+    CheckCircle2,
     Plus,
     RefreshCw,
-    Sparkles,
     User,
-    Wrench,
-    Zap,
 } from 'lucide-react'
 
-import {
-    AC_BRANDS,
-    WORK_PRIORITIES,
-    WORK_TYPES,
-    toApiPriority,
-    toApiWorkType,
-} from '../utils/work.shared'
-
-import type {
-    ApiWorkType,
-    JobResponse,
-    Technician,
-    WorkForm,
-    WorkPriority,
-    WorkType,
-} from '../types/work.types'
-
-import {
-    getJobsService,
-    getWorkApiError,
-    workService,
-} from '../services/work.service'
-
-// Update this import if getTechniciansService is exported from another file.
+import type { CreateJobPayload, JobResponse, Technician, WorkForm } from '../types/work.types'
+import { createJobService, getWorkApiError } from '../services/work.service'
 import { getTechniciansService } from '../services/technician.service'
 
 interface AddWorkPageProps {
     onCancel?: () => void
-    onSave?: (form: WorkForm) => void
+    onSave?: (job: JobResponse | WorkForm) => void
+    asModal?: boolean
+    onOpenBulkImport?: () => void
 }
 
-type FormErrors = Partial<Record<keyof WorkForm, string>>
-
-interface TechnicianListResponse {
-    items?: Technician[]
-    technicians?: Technician[]
-    data?: {
-        items?: Technician[]
-        technicians?: Technician[]
-    }
+interface FormState {
+    customerName: string
+    customerEmail: string
+    customerPhone: string
+    customerAlternatePhone: string
+    customerAddress: string
+    customerCity: string
+    customerState: string
+    customerPostalCode: string
+    acName: string
+    acModel: string
+    serviceType: string
+    problemDescription: string
+    priority: 'normal' | 'high' | 'urgent'
+    scheduledDate: string
+    scheduledTime: string
+    estimatedAmount: string
+    technicianId: string
 }
 
-function getToday(): string {
-    const date = new Date()
-    const year = date.getFullYear()
-    const month = String(date.getMonth() + 1).padStart(2, '0')
-    const day = String(date.getDate()).padStart(2, '0')
+type FormErrors = Partial<Record<keyof FormState, string>>
 
-    return `${year}-${month}-${day}`
-}
+const SERVICE_TYPE_OPTIONS = [
+    'AC Repair',
+    'AC Installation',
+    'General Service',
+    'Gas Charging',
+    'Maintenance',
+    'Inspection / Audit',
+]
 
-const initialForm = (): WorkForm => ({
+const initialForm = (): FormState => ({
     customerName: '',
-    customerMobile: '',
+    customerEmail: '',
+    customerPhone: '',
+    customerAlternatePhone: '',
     customerAddress: '',
-    acBrandModel: '',
-    workType: 'Repair',
-    remarks: '',
+    customerCity: '',
+    customerState: '',
+    customerPostalCode: '',
+    acName: '',
+    acModel: '',
+    serviceType: '',
+    problemDescription: '',
+    priority: 'high',
+    scheduledDate: '',
+    scheduledTime: '',
+    estimatedAmount: '',
     technicianId: '',
-    priority: 'Normal',
-    scheduledDate: getToday(),
 })
 
 export default function AddWorkPage({
     onCancel,
     onSave,
+    asModal = false,
 }: AddWorkPageProps) {
     const navigate = useNavigate()
-    const [form, setForm] = useState<WorkForm>(initialForm)
+    const [form, setForm] = useState<FormState>(initialForm)
     const [errors, setErrors] = useState<FormErrors>({})
-    const [selectedBrand, setSelectedBrand] = useState('')
     const [isSubmitting, setIsSubmitting] = useState(false)
     const [apiError, setApiError] = useState('')
+    const [successNotice, setSuccessNotice] = useState('')
 
-    const [existingTechnicians, setExistingTechnicians] = useState<Technician[]>([])
+    const [technicians, setTechnicians] = useState<Technician[]>([])
     const [isLoadingTechnicians, setIsLoadingTechnicians] = useState(false)
-    const [technicianError, setTechnicianError] = useState('')
 
-    // GET /api/v1/owner/jobs integration:
-    const [recentJobs, setRecentJobs] = useState<JobResponse[]>([])
-    const [isLoadingJobs, setIsLoadingJobs] = useState(false)
-    const [jobsError, setJobsError] = useState('')
-    const [totalJobsCount, setTotalJobsCount] = useState<number | null>(null)
-    const [showRecentOrders, setShowRecentOrders] = useState(false)
-    const [customerMatch, setCustomerMatch] = useState<JobResponse | null>(null)
-
-    // Load technicians when the page opens.
+    // Load available technicians
     useEffect(() => {
-        let cancelled = false
-
-        const loadTechnicians = async () => {
+        let isMounted = true
+        const fetchTechs = async () => {
             setIsLoadingTechnicians(true)
-            setTechnicianError('')
-
             try {
                 const response = await getTechniciansService()
+                if (!isMounted) return
 
-                // Supports response bodies and Axios response.data bodies.
-                const result = response as TechnicianListResponse
-
-                const technicians =
-                    result.items ??
-                    result.technicians ??
-                    result.data?.items ??
-                    result.data?.technicians ??
-                    []
-
-                if (!cancelled) {
-                    setExistingTechnicians(technicians)
+                const raw = response as unknown as {
+                    technicians?: Technician[]
+                    items?: Technician[]
+                    data?: {
+                        technicians?: Technician[]
+                        items?: Technician[]
+                    }
                 }
-            } catch (error) {
-                console.error('Failed to load technicians:', error)
 
-                if (!cancelled) {
-                    setTechnicianError(
-                        'Unable to load technicians. Please refresh or try again.',
-                    )
-                }
+                const list =
+                    raw?.technicians ??
+                    raw?.items ??
+                    raw?.data?.technicians ??
+                    raw?.data?.items ??
+                    (Array.isArray(response) ? response : [])
+
+                setTechnicians(list)
+            } catch (err) {
+                console.warn('Could not load technicians list:', err)
             } finally {
-                if (!cancelled) {
-                    setIsLoadingTechnicians(false)
-                }
+                if (isMounted) setIsLoadingTechnicians(false)
             }
         }
 
-        void loadTechnicians()
-
+        void fetchTechs()
         return () => {
-            cancelled = true
+            isMounted = false
         }
     }, [])
 
-    // Load existing jobs via GET /api/v1/owner/jobs
-    const loadOwnerJobs = async () => {
-        setIsLoadingJobs(true)
-        setJobsError('')
-
-        try {
-            const res = await getJobsService({ size: 25 })
-            setRecentJobs(res.jobs)
-            setTotalJobsCount(res.total)
-        } catch (error) {
-            console.warn('Failed to load owner jobs via GET /api/v1/owner/jobs:', error)
-            setJobsError('Unable to load recent work orders.')
-        } finally {
-            setIsLoadingJobs(false)
-        }
-    }
-
-    useEffect(() => {
-        void loadOwnerJobs()
-    }, [])
-
-    // Returning customer auto-matcher: When user types 10-digit mobile, detect if they had a previous job
-    useEffect(() => {
-        const cleanMobile = form.customerMobile.replace(/\D/g, '')
-        if (cleanMobile.length === 10 && recentJobs.length > 0) {
-            const match = recentJobs.find((j) => {
-                const jobMobile = (j.customer_mobile || '').replace(/\D/g, '')
-                return jobMobile === cleanMobile
+    const setField = <K extends keyof FormState>(key: K, value: FormState[K]) => {
+        setForm((prev) => ({ ...prev, [key]: value }))
+        if (errors[key]) {
+            setErrors((prev) => {
+                const updated = { ...prev }
+                delete updated[key]
+                return updated
             })
-            setCustomerMatch(match ?? null)
-        } else {
-            setCustomerMatch(null)
         }
-    }, [form.customerMobile, recentJobs])
-
-    const handleApplyCustomerMatch = () => {
-        if (!customerMatch) return
-
-        if (customerMatch.customer_name && !form.customerName) {
-            set('customerName', customerMatch.customer_name)
-        }
-        if (customerMatch.site_address && !form.customerAddress) {
-            set('customerAddress', customerMatch.site_address)
-        }
-        if (customerMatch.ac_brand_model && !form.acBrandModel) {
-            set('acBrandModel', customerMatch.ac_brand_model)
-        }
-    }
-
-    const set = <K extends keyof WorkForm>(
-        key: K,
-        value: WorkForm[K],
-    ) => {
-        setForm((previous) => ({ ...previous, [key]: value }))
-
-        setErrors((previous) => {
-            if (!previous[key]) return previous
-
-            const next = { ...previous }
-            delete next[key]
-            return next
-        })
-
         setApiError('')
     }
 
-    const handleBrandChipClick = (brand: string) => {
-        setSelectedBrand(brand)
-
-        if (
-            !form.acBrandModel ||
-            !form.acBrandModel.toLowerCase().includes(brand.toLowerCase())
-        ) {
-            set('acBrandModel', `${brand} 1.5 Ton Split AC`)
-        }
-    }
-
     const validate = (): boolean => {
-        const next: FormErrors = {}
+        const nextErrors: FormErrors = {}
 
         if (!form.customerName.trim()) {
-            next.customerName = 'Customer name is required.'
+            nextErrors.customerName = 'Customer name is required.'
         } else if (form.customerName.trim().length < 2) {
-            next.customerName = 'Enter at least 2 characters.'
+            nextErrors.customerName = 'Enter at least 2 characters.'
         }
 
-        const mobile = form.customerMobile.replace(/\D/g, '')
+        const phone = form.customerPhone.replace(/\D/g, '')
+        if (!phone) {
+            nextErrors.customerPhone = 'Customer mobile number is required.'
+        } else if (!/^[6-9]\d{9}$/.test(phone)) {
+            nextErrors.customerPhone = 'Enter a valid 10-digit mobile number.'
+        }
 
-        if (!mobile) {
-            next.customerMobile = 'Customer mobile number is required.'
-        } else if (!/^[6-9]\d{9}$/.test(mobile)) {
-            next.customerMobile =
-                'Enter a valid 10-digit Indian mobile number.'
+        if (form.customerAlternatePhone) {
+            const alt = form.customerAlternatePhone.replace(/\D/g, '')
+            if (alt && !/^[6-9]\d{9}$/.test(alt)) {
+                nextErrors.customerAlternatePhone = 'Enter a valid 10-digit mobile number.'
+            }
+        }
+
+        if (form.customerEmail.trim()) {
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.customerEmail.trim())) {
+                nextErrors.customerEmail = 'Enter a valid email address.'
+            }
         }
 
         if (!form.customerAddress.trim()) {
-            next.customerAddress = 'Site address is required.'
-        } else if (form.customerAddress.trim().length < 5) {
-            next.customerAddress = 'Enter a complete site address.'
+            nextErrors.customerAddress = 'Customer site address is required.'
         }
 
-        if (!form.acBrandModel.trim()) {
-            next.acBrandModel = 'AC brand/model is required.'
+        if (!form.customerCity.trim()) {
+            nextErrors.customerCity = 'City is required.'
         }
 
-        if (!form.workType) {
-            next.workType = 'Select a work type.'
+        if (!form.serviceType.trim()) {
+            nextErrors.serviceType = 'Select or enter a service type.'
+        }
+
+        if (!form.problemDescription.trim()) {
+            nextErrors.problemDescription = 'Problem description is required.'
         }
 
         if (!form.scheduledDate) {
-            next.scheduledDate = 'Select a scheduled date.'
+            nextErrors.scheduledDate = 'Scheduled date is required.'
         }
 
-        setErrors(next)
-        return Object.keys(next).length === 0
+        if (form.estimatedAmount && Number.isNaN(Number(form.estimatedAmount))) {
+            nextErrors.estimatedAmount = 'Enter a valid number for amount.'
+        }
+
+        setErrors(nextErrors)
+        return Object.keys(nextErrors).length === 0
     }
 
-    const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-        event.preventDefault()
-
+    const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
+        e.preventDefault()
         if (isSubmitting || !validate()) return
 
         setIsSubmitting(true)
         setApiError('')
 
         try {
-            const customerPayload = {
+            // Build payload exactly as required by POST /api/v1/jobs/
+            const payload: CreateJobPayload = {
                 customer_name: form.customerName.trim(),
-                customer_mobile: form.customerMobile.replace(/\D/g, ''),
-                site_address: form.customerAddress.trim(),
-            }
-
-            // 1. Create the customer.
-            await workService.createCustomer(customerPayload)
-
-            // 2. Validate the selected technician.
-            const technicianId = form.technicianId
-                ? Number(form.technicianId)
-                : null
-
-            if (
-                technicianId !== null &&
-                (!Number.isSafeInteger(technicianId) || technicianId <= 0)
-            ) {
-                throw new Error('Please select a valid technician.')
-            }
-
-            // 3. Create the work order.
-            const jobPayload = {
-                ...customerPayload,
-                ac_brand_model: form.acBrandModel.trim(),
-                type_of_work: toApiWorkType(form.workType) as ApiWorkType,
-                technician_id: technicianId,
-                work_priority: toApiPriority(form.priority),
+                customer_email: form.customerEmail.trim() || undefined,
+                customer_phone: form.customerPhone.replace(/\D/g, ''),
+                customer_alternate_phone: form.customerAlternatePhone.replace(/\D/g, '') || undefined,
+                customer_address: form.customerAddress.trim(),
+                customer_city: form.customerCity.trim() || 'Chennai',
+                customer_state: form.customerState.trim() || 'Tamil Nadu',
+                customer_postal_code: form.customerPostalCode.trim() || '600001',
+                ac_name: form.acName.trim() || 'Split AC',
+                ac_model: form.acModel.trim() || 'Standard',
+                service_type: form.serviceType.trim() || 'AC Repair',
+                problem_description: form.problemDescription.trim(),
+                priority: form.priority,
                 scheduled_date: form.scheduledDate,
-                remarks: form.remarks.trim(),
+                scheduled_time: form.scheduledTime.trim() || undefined,
+                estimated_amount: Number(form.estimatedAmount) || 0,
+                technician_id: form.technicianId ? Number(form.technicianId) || form.technicianId : null,
             }
 
-            await workService.createJob(jobPayload)
-
-            // Refresh owner jobs from GET /api/v1/owner/jobs
-            void loadOwnerJobs()
+            const createdJob = await createJobService(payload)
+            setSuccessNotice(`Job ${createdJob.job_number || 'order'} created successfully!`)
 
             if (onSave) {
-                onSave(form)
+                onSave(createdJob)
             } else {
-                navigate('/work')
+                setTimeout(() => navigate('/work'), 600)
             }
-        } catch (error: unknown) {
-            setApiError(getWorkApiError(error))
+        } catch (err: unknown) {
+            setApiError(getWorkApiError(err, 'Failed to create work order. Please check inputs.'))
         } finally {
             setIsSubmitting(false)
         }
@@ -344,548 +257,416 @@ export default function AddWorkPage({
     const labelClass = 'block text-xs font-bold text-text'
 
     return (
-        <div className="mx-auto max-w-4xl space-y-5 pb-12">
+        <div className={`mx-auto max-w-4xl space-y-6 ${asModal ? 'p-1' : 'pb-12'}`}>
             {/* Header */}
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                    <button
-                        type="button"
-                        onClick={handleCancel}
-                        className="mb-2 inline-flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-primary transition"
-                    >
-                        <ArrowLeft size={14} />
-                        Back to Work Orders
-                    </button>
-
-                    <div className="flex items-center gap-2.5">
-                        <h1 className="text-xl font-extrabold tracking-tight text-text sm:text-2xl">
-                            Add New Work Order
-                        </h1>
-                        {totalJobsCount !== null && (
-                            <span className="rounded-full border border-border bg-neutral-light/60 px-2.5 py-0.5 text-[11px] font-semibold text-muted">
-                                {totalJobsCount} {totalJobsCount === 1 ? 'order' : 'orders'} total
-                            </span>
-                        )}
-                    </div>
-
-                    <p className="mt-1 text-xs text-muted">
-                        Register customer details, AC equipment, and service requirements.
-                    </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                    <button
-                        type="button"
-                        onClick={() => setShowRecentOrders((prev) => !prev)}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface px-3 py-2 text-xs font-semibold text-text hover:bg-neutral-light transition"
-                    >
-                        <Briefcase size={14} className="text-primary" />
-                        <span>Recent Orders</span>
-                        <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary">
-                            {isLoadingJobs ? '...' : recentJobs.length}
-                        </span>
-                        {showRecentOrders ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={handleCancel}
-                        disabled={isSubmitting}
-                        className="rounded-xl border border-border bg-surface px-4 py-2 text-xs font-semibold text-text hover:bg-neutral-light disabled:opacity-50"
-                    >
-                        Cancel
-                    </button>
-
-                    <button
-                        type="submit"
-                        form="add-work-order-form"
-                        disabled={isSubmitting}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-5 py-2 text-xs font-bold text-white hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                        <Plus size={15} />
-                        {isSubmitting ? 'Creating...' : 'Create Work Order'}
-                    </button>
-                </div>
-            </div>
-
-            {/* Collapsible Recent Orders Preview (from GET /api/v1/owner/jobs) */}
-            {showRecentOrders && (
-                <section className="overflow-hidden rounded-2xl border border-border bg-surface p-4 shadow-xs animate-in fade-in duration-200">
-                    <div className="flex items-center justify-between pb-3 border-b border-border">
-                        <div className="flex items-center gap-2">
-                            <Briefcase size={15} className="text-primary" />
-                            <h3 className="text-xs font-bold text-text">
-                                Recent Work Orders ({recentJobs.length})
-                            </h3>
-                            {isLoadingJobs && (
-                                <RefreshCw size={12} className="animate-spin text-muted" />
-                            )}
-                        </div>
+                    {!asModal && (
                         <button
                             type="button"
-                            onClick={() => void loadOwnerJobs()}
-                            className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1"
+                            onClick={handleCancel}
+                            className="mb-2 inline-flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-primary transition"
                         >
-                            <RefreshCw size={11} /> Refresh
+                            <ArrowLeft size={14} />
+                            Back to Work Orders
                         </button>
-                    </div>
-
-                    {jobsError && (
-                        <p className="mt-3 text-xs text-red-500">{jobsError}</p>
                     )}
+                    <h1 className="text-xl font-black tracking-tight text-text">
+                        Create New Work Order
+                    </h1>
+                    {/* <p className="mt-0.5 text-xs text-muted">
+                        Post to /api/v1/jobs/ • Register customer service request and schedule visit.
+                    </p> */}
+                </div>
 
-                    {recentJobs.length === 0 && !isLoadingJobs ? (
-                        <p className="py-4 text-center text-xs text-muted">
-                            No previous work orders found.
-                        </p>
-                    ) : (
-                        <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
-                            {recentJobs.slice(0, 6).map((job) => (
-                                <div
-                                    key={job.id}
-                                    className="rounded-xl border border-border/70 bg-neutral-light/20 p-3 text-xs"
-                                >
-                                    <div className="flex items-center justify-between font-bold">
-                                        <span className="text-primary">{job.job_number}</span>
-                                        <span className="rounded-full bg-neutral-light px-2 py-0.5 text-[10px] text-muted capitalize">
-                                            {job.status}
-                                        </span>
-                                    </div>
-                                    <p className="mt-1 font-semibold text-text truncate">
-                                        {job.customer_name || 'Customer'}
-                                    </p>
-                                    <p className="text-[11px] text-muted truncate">
-                                        {job.ac_brand_model || 'AC Unit'} • {job.type_of_work}
-                                    </p>
-                                    <div className="mt-2 flex items-center justify-between text-[10px] text-muted">
-                                        <span>Tech: {job.technician_name || 'Unassigned'}</span>
-                                        <span>{job.scheduled_date ? job.scheduled_date.slice(0, 10) : 'Not set'}</span>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
+                {/* <div className="flex items-center gap-2">
+                    {onOpenBulkImport && (
+                        <button
+                            type="button"
+                            onClick={onOpenBulkImport}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-primary/30 bg-primary/10 px-3.5 py-2 text-xs font-bold text-primary hover:bg-primary/15 transition shadow-2xs cursor-pointer"
+                        >
+                            <UploadCloud size={14} />
+                            <span>Bulk Import Jobs</span>
+                        </button>
                     )}
-                </section>
+                    {asModal && (
+                        <button
+                            type="button"
+                            onClick={handleCancel}
+                            className="rounded-lg p-1.5 text-muted hover:bg-neutral-light transition"
+                        >
+                            <X size={18} />
+                        </button>
+                    )}
+                </div> */}
+            </div>
+
+            {/* Success toast */}
+            {successNotice && (
+                <div
+                    role="status"
+                    className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs font-semibold text-emerald-700"
+                >
+                    <CheckCircle2 size={16} />
+                    <span>{successNotice}</span>
+                </div>
             )}
 
-            {/* API error */}
+            {/* Error Banner */}
             {apiError && (
                 <div
                     role="alert"
-                    className="flex items-start gap-2.5 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs font-medium text-red-600"
+                    className="flex items-start gap-3 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-xs font-medium text-red-700"
                 >
-                    <AlertTriangle size={16} className="mt-0.5 shrink-0" />
-                    <span>{apiError}</span>
+                    <AlertTriangle size={18} className="mt-0.5 shrink-0" />
+                    <div className="flex-1">{apiError}</div>
                 </div>
             )}
 
-            {/* Validation error */}
-            {Object.keys(errors).length > 0 && (
-                <div
-                    role="alert"
-                    className="flex items-center gap-2.5 rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-600"
-                >
-                    <AlertTriangle size={16} />
-                    Please correct the highlighted fields.
-                </div>
-            )}
-
-            <form
-                id="add-work-order-form"
-                onSubmit={handleSubmit}
-                noValidate
-                className="space-y-5"
-            >
-                {/* Customer and site details */}
-                <section className="overflow-hidden rounded-2xl border border-border/80 bg-surface shadow-xs">
-                    <div className="border-b border-border/70 bg-neutral-light/30 px-5 py-3.5">
+            <form onSubmit={handleSubmit} noValidate className="space-y-6">
+                {/* Section 1: Customer Details */}
+                <div className="rounded-2xl border border-border bg-surface p-5 shadow-xs">
+                    <div className="flex items-center justify-between border-b border-border/80 pb-3">
                         <div className="flex items-center gap-2">
-                            <User size={16} className="text-primary" />
-                            <h2 className="text-sm font-bold text-text">
-                                Customer & Site Details
-                            </h2>
+                            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                                <User size={15} />
+                            </span>
+                            <h2 className="text-sm font-bold text-text">Customer Information</h2>
                         </div>
-                        <p className="mt-1 text-[11px] text-muted">
-                            Customer contact information and service location.
-                        </p>
+                        <span className="text-[11px] text-muted font-medium">Customer details & site location</span>
                     </div>
 
-                    <div className="space-y-4 p-5 sm:p-6">
-                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                            <div>
-                                <label htmlFor="customerName" className={labelClass}>
-                                    Customer Name <span className="text-primary">*</span>
-                                </label>
-                                <input
-                                    id="customerName"
-                                    value={form.customerName}
-                                    onChange={(event) =>
-                                        set('customerName', event.target.value)
-                                    }
-                                    placeholder="e.g. Rajesh Kannan"
-                                    maxLength={100}
-                                    className={inputClass(!!errors.customerName)}
-                                />
-                                {errors.customerName && (
-                                    <p className="mt-1 text-[11px] text-red-500">
-                                        {errors.customerName}
-                                    </p>
-                                )}
-                            </div>
-
-                            <div>
-                                <label htmlFor="customerMobile" className={labelClass}>
-                                    Customer Mobile <span className="text-primary">*</span>
-                                </label>
-
-                                <div
-                                    className={`mt-1.5 flex rounded-xl border bg-surface focus-within:ring-2 focus-within:ring-primary/20 ${errors.customerMobile
-                                            ? 'border-red-500'
-                                            : 'border-border focus-within:border-primary'
-                                        }`}
-                                >
-                                    <span className="inline-flex items-center gap-1.5 rounded-l-xl border-r border-border bg-neutral-light/50 px-3 text-xs font-bold text-muted">
-                                        <Phone size={12} />
-                                        +91
-                                    </span>
-
-                                    <input
-                                        id="customerMobile"
-                                        type="tel"
-                                        inputMode="numeric"
-                                        value={form.customerMobile}
-                                        onChange={(event) =>
-                                            set(
-                                                'customerMobile',
-                                                event.target.value
-                                                    .replace(/\D/g, '')
-                                                    .slice(0, 10),
-                                            )
-                                        }
-                                        placeholder="9843012345"
-                                        maxLength={10}
-                                        className="w-full rounded-r-xl bg-transparent px-3.5 py-2.5 text-xs text-text outline-none"
-                                    />
-                                </div>
-
-                                {customerMatch && (!form.customerName || !form.customerAddress) && (
-                                    <div className="mt-2 flex items-center justify-between rounded-xl border border-primary/30 bg-primary/5 px-3 py-2 text-xs">
-                                        <div className="flex items-center gap-1.5 text-primary">
-                                            <Sparkles size={13} className="shrink-0" />
-                                            <span>
-                                                Previous customer found: <strong>{customerMatch.customer_name}</strong>
-                                            </span>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            onClick={handleApplyCustomerMatch}
-                                            className="rounded-lg bg-primary px-2 py-0.5 text-[11px] font-bold text-white hover:bg-primary-hover shadow-xs"
-                                        >
-                                            Auto-fill
-                                        </button>
-                                    </div>
-                                )}
-
-                                {errors.customerMobile && (
-                                    <p className="mt-1 text-[11px] text-red-500">
-                                        {errors.customerMobile}
-                                    </p>
-                                )}
-                            </div>
-                        </div>
-
-                        <div>
-                            <label htmlFor="customerAddress" className={labelClass}>
-                                Customer / Site Address{' '}
-                                <span className="text-primary">*</span>
-                            </label>
-
-                            <div className="relative mt-1.5">
-                                <MapPin
-                                    size={15}
-                                    className="pointer-events-none absolute left-3.5 top-3 text-muted"
-                                />
-                                <textarea
-                                    id="customerAddress"
-                                    rows={3}
-                                    value={form.customerAddress}
-                                    onChange={(event) =>
-                                        set('customerAddress', event.target.value)
-                                    }
-                                    placeholder="Door no., building, street, landmark, area and PIN code"
-                                    maxLength={300}
-                                    className={`${inputClass(!!errors.customerAddress)} pl-10`}
-                                />
-                            </div>
-
-                            {errors.customerAddress && (
-                                <p className="mt-1 text-[11px] text-red-500">
-                                    {errors.customerAddress}
-                                </p>
-                            )}
-                        </div>
-                    </div>
-                </section>
-
-                {/* AC equipment and work type */}
-                <section className="overflow-hidden rounded-2xl border border-border/80 bg-surface shadow-xs">
-                    <div className="border-b border-border/70 bg-neutral-light/30 px-5 py-3.5">
-                        <div className="flex items-center gap-2">
-                            <Wrench size={16} className="text-primary" />
-                            <h2 className="text-sm font-bold text-text">
-                                AC Equipment & Type of Work
-                            </h2>
-                        </div>
-                        <p className="mt-1 text-[11px] text-muted">
-                            Specify the equipment and requested service.
-                        </p>
-                    </div>
-
-                    <div className="space-y-5 p-5 sm:p-6">
-                        <div>
-                            <label htmlFor="acBrandModel" className={labelClass}>
-                                AC Brand / Model <span className="text-primary">*</span>
-                            </label>
-
-                            <div className="mt-2 flex flex-wrap gap-1.5">
-                                {AC_BRANDS.map((brand) => (
-                                    <button
-                                        key={brand}
-                                        type="button"
-                                        onClick={() => handleBrandChipClick(brand)}
-                                        className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${selectedBrand === brand
-                                                ? 'bg-primary text-white'
-                                                : 'border border-border bg-neutral-light/40 text-muted hover:border-primary/40 hover:text-text'
-                                            }`}
-                                    >
-                                        {brand}
-                                    </button>
-                                ))}
-                            </div>
-
-                            <input
-                                id="acBrandModel"
-                                value={form.acBrandModel}
-                                onChange={(event) => {
-                                    set('acBrandModel', event.target.value)
-                                    setSelectedBrand('')
-                                }}
-                                placeholder="e.g. Daikin 1.5 Ton Inverter Split AC"
-                                maxLength={120}
-                                className={inputClass(!!errors.acBrandModel)}
-                            />
-
-                            {errors.acBrandModel && (
-                                <p className="mt-1 text-[11px] text-red-500">
-                                    {errors.acBrandModel}
-                                </p>
-                            )}
-                        </div>
-
+                    <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        {/* Customer Name */}
                         <div>
                             <label className={labelClass}>
-                                Type of Work <span className="text-primary">*</span>
+                                Customer Name <span className="text-red-500">*</span>
                             </label>
-                            <p className="mt-1 text-[11px] text-muted">
-                                Select the main service requested by the customer.
-                            </p>
+                            <input
+                                type="text"
+                                placeholder="e.g. Arun Kumar"
+                                value={form.customerName}
+                                onChange={(e) => setField('customerName', e.target.value)}
+                                className={inputClass(Boolean(errors.customerName))}
+                            />
+                            {errors.customerName && (
+                                <p className="mt-1 text-[11px] font-medium text-red-500">{errors.customerName}</p>
+                            )}
+                        </div>
 
-                            <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3">
-                                {WORK_TYPES.map(({ type, description }) => {
-                                    const selected = form.workType === type
-
-                                    return (
-                                        <button
-                                            key={type}
-                                            type="button"
-                                            aria-pressed={selected}
-                                            onClick={() => set('workType', type as WorkType)}
-                                            className={`flex flex-col rounded-xl border p-3 text-left transition ${selected
-                                                    ? 'border-primary bg-primary-light/40 ring-1 ring-primary/30'
-                                                    : 'border-border bg-surface hover:bg-neutral-light/30'
-                                                }`}
-                                        >
-                                            <div className="flex items-center justify-between">
-                                                <span
-                                                    className={`text-xs font-bold ${selected ? 'text-primary' : 'text-text'
-                                                        }`}
-                                                >
-                                                    {type}
-                                                </span>
-                                                <span
-                                                    className={`flex h-4 w-4 items-center justify-center rounded-full ${selected
-                                                            ? 'bg-primary text-white'
-                                                            : 'border border-neutral'
-                                                        }`}
-                                                >
-                                                    {selected && <Check size={11} />}
-                                                </span>
-                                            </div>
-                                            <p className="mt-1 text-[11px] leading-relaxed text-muted">
-                                                {description}
-                                            </p>
-                                        </button>
-                                    )
-                                })}
+                        {/* Customer Phone */}
+                        <div>
+                            <label className={labelClass}>
+                                Primary Phone <span className="text-red-500">*</span>
+                            </label>
+                            <div className="relative">
+                                <input
+                                    type="tel"
+                                    placeholder="10-digit mobile (e.g. 9876543210)"
+                                    maxLength={10}
+                                    value={form.customerPhone}
+                                    onChange={(e) => setField('customerPhone', e.target.value)}
+                                    className={inputClass(Boolean(errors.customerPhone))}
+                                />
                             </div>
-
-                            {errors.workType && (
-                                <p className="mt-1 text-[11px] text-red-500">
-                                    {errors.workType}
-                                </p>
+                            {errors.customerPhone && (
+                                <p className="mt-1 text-[11px] font-medium text-red-500">{errors.customerPhone}</p>
                             )}
                         </div>
-                    </div>
-                </section>
 
-                {/* Assignment and scheduling */}
-                <section className="overflow-hidden rounded-2xl border border-border/80 bg-surface shadow-xs">
-                    <div className="border-b border-border/70 bg-neutral-light/30 px-5 py-3.5">
-                        <div className="flex items-center gap-2">
-                            <Zap size={16} className="text-primary" />
-                            <h2 className="text-sm font-bold text-text">
-                                Dispatch & Scheduling
-                            </h2>
-                        </div>
-                        <p className="mt-1 text-[11px] text-muted">
-                            Assign a technician and set the work priority and date.
-                        </p>
-                    </div>
-
-                    <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-3 sm:p-6">
+                        {/* Customer Alternate Phone */}
                         <div>
-                            <label htmlFor="technicianId" className={labelClass}>
-                                Assign Technician
+                            <label className={labelClass}>Alternate Phone</label>
+                            <input
+                                type="tel"
+                                placeholder="e.g. 9876501234"
+                                maxLength={10}
+                                value={form.customerAlternatePhone}
+                                onChange={(e) => setField('customerAlternatePhone', e.target.value)}
+                                className={inputClass(Boolean(errors.customerAlternatePhone))}
+                            />
+                            {errors.customerAlternatePhone && (
+                                <p className="mt-1 text-[11px] font-medium text-red-500">{errors.customerAlternatePhone}</p>
+                            )}
+                        </div>
+
+                        {/* Customer Email */}
+                        <div>
+                            <label className={labelClass}>Email Address</label>
+                            <input
+                                type="email"
+                                placeholder="e.g. arun@example.com"
+                                value={form.customerEmail}
+                                onChange={(e) => setField('customerEmail', e.target.value)}
+                                className={inputClass(Boolean(errors.customerEmail))}
+                            />
+                            {errors.customerEmail && (
+                                <p className="mt-1 text-[11px] font-medium text-red-500">{errors.customerEmail}</p>
+                            )}
+                        </div>
+
+                        {/* Customer City */}
+                        <div>
+                            <label className={labelClass}>
+                                City <span className="text-red-500">*</span>
                             </label>
-
-                            <select
-                                id="technicianId"
-                                value={form.technicianId}
-                                onChange={(event) =>
-                                    set('technicianId', event.target.value)
-                                }
-                                disabled={isLoadingTechnicians}
-                                className={inputClass()}
-                            >
-                                <option value="">
-                                    {isLoadingTechnicians
-                                        ? 'Loading technicians...'
-                                        : 'Unassigned (Assign Later)'}
-                                </option>
-
-                                {existingTechnicians.map((technician) => (
-                                    <option
-                                        key={technician.id}
-                                        value={String(technician.id)}
-                                    >
-                                        {technician.full_name} (
-                                        {technician.is_available
-                                            ? 'Available'
-                                            : 'On job'}
-                                        )
-                                    </option>
-                                ))}
-                            </select>
-
-                            {technicianError && (
-                                <p role="alert" className="mt-1 text-[11px] text-red-500">
-                                    {technicianError}
-                                </p>
+                            <input
+                                type="text"
+                                placeholder="e.g. Chennai"
+                                value={form.customerCity}
+                                onChange={(e) => setField('customerCity', e.target.value)}
+                                className={inputClass(Boolean(errors.customerCity))}
+                            />
+                            {errors.customerCity && (
+                                <p className="mt-1 text-[11px] font-medium text-red-500">{errors.customerCity}</p>
                             )}
-
-                            <p className="mt-1 text-[10px] text-muted">
-                                Technician assignment is optional.
-                            </p>
                         </div>
 
+                        {/* Customer State */}
                         <div>
-                            <label className={labelClass}>Work Priority</label>
-                            <div className="mt-1.5 grid grid-cols-3 gap-1.5">
-                                {WORK_PRIORITIES.map((priority) => (
+                            <label className={labelClass}>State</label>
+                            <input
+                                type="text"
+                                placeholder="e.g. Tamil Nadu"
+                                value={form.customerState}
+                                onChange={(e) => setField('customerState', e.target.value)}
+                                className={inputClass()}
+                            />
+                        </div>
+
+                        {/* Postal Code */}
+                        <div>
+                            <label className={labelClass}>Postal Code / PIN</label>
+                            <input
+                                type="text"
+                                placeholder="e.g. 600001"
+                                maxLength={6}
+                                value={form.customerPostalCode}
+                                onChange={(e) => setField('customerPostalCode', e.target.value)}
+                                className={inputClass()}
+                            />
+                        </div>
+
+                        {/* Site Address */}
+                        <div className="sm:col-span-2 lg:col-span-3">
+                            <label className={labelClass}>
+                                Site / Street Address <span className="text-red-500">*</span>
+                            </label>
+                            <textarea
+                                rows={2}
+                                placeholder="e.g. 12 Main Road, Thillai Nagar, Flat 4B"
+                                value={form.customerAddress}
+                                onChange={(e) => setField('customerAddress', e.target.value)}
+                                className={inputClass(Boolean(errors.customerAddress))}
+                            />
+                            {errors.customerAddress && (
+                                <p className="mt-1 text-[11px] font-medium text-red-500">{errors.customerAddress}</p>
+                            )}
+                        </div>
+                    </div>
+                </div>
+
+                {/* Section 2: Job & Service Details */}
+                <div className="rounded-2xl border border-border bg-surface p-5 shadow-xs">
+                    <div className="flex items-center justify-between border-b border-border/80 pb-3">
+                        <div className="flex items-center gap-2">
+                            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                                <Briefcase size={15} />
+                            </span>
+                            <h2 className="text-sm font-bold text-text">Job & Service Details</h2>
+                        </div>
+                        <span className="text-[11px] text-muted font-medium">Service scope, schedule & pricing</span>
+                    </div>
+
+                    <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                        {/* Service Type */}
+                        <div>
+                            <label className={labelClass}>
+                                Service Type <span className="text-red-500">*</span>
+                            </label>
+                            <input
+                                type="text"
+                                placeholder="e.g. AC Repair"
+                                value={form.serviceType}
+                                onChange={(e) => setField('serviceType', e.target.value)}
+                                className={inputClass(Boolean(errors.serviceType))}
+                            />
+                            {errors.serviceType && (
+                                <p className="mt-1 text-[11px] font-medium text-red-500">{errors.serviceType}</p>
+                            )}
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                                {SERVICE_TYPE_OPTIONS.map((st) => (
                                     <button
-                                        key={priority}
+                                        key={st}
                                         type="button"
-                                        aria-pressed={form.priority === priority}
-                                        onClick={() => set('priority', priority as WorkPriority)}
-                                        className={`rounded-xl border py-2 text-xs font-bold transition ${form.priority === priority
-                                                ? 'border-primary bg-primary text-white'
-                                                : 'border-border bg-surface text-muted hover:bg-neutral-light'
+                                        onClick={() => setField('serviceType', st)}
+                                        className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition ${form.serviceType === st
+                                            ? 'border-primary bg-primary text-white'
+                                            : 'border-border bg-neutral-light/40 text-muted hover:border-primary/40'
                                             }`}
                                     >
-                                        {priority}
+                                        {st}
                                     </button>
                                 ))}
                             </div>
                         </div>
 
+                        {/* AC Name / Brand */}
                         <div>
-                            <label htmlFor="scheduledDate" className={labelClass}>
-                                Scheduled Date
+                            <label className={labelClass}>AC Name / Brand</label>
+                            <input
+                                type="text"
+                                placeholder="e.g. Daikin, Voltas, LG"
+                                value={form.acName}
+                                onChange={(e) => setField('acName', e.target.value)}
+                                className={inputClass()}
+                            />
+                        </div>
+
+                        {/* AC Model */}
+                        <div>
+                            <label className={labelClass}>AC Model</label>
+                            <input
+                                type="text"
+                                placeholder="e.g. 1.5 Ton Split Inverter"
+                                value={form.acModel}
+                                onChange={(e) => setField('acModel', e.target.value)}
+                                className={inputClass()}
+                            />
+                        </div>
+
+                        {/* Priority */}
+                        <div>
+                            <label className={labelClass}>Priority</label>
+                            <div className="mt-1.5 flex gap-2">
+                                {(
+                                    [
+                                        { key: 'normal', label: 'Normal' },
+                                        { key: 'high', label: 'High' },
+                                        { key: 'urgent', label: 'Urgent' },
+                                    ] as const
+                                ).map((p) => (
+                                    <button
+                                        key={p.key}
+                                        type="button"
+                                        onClick={() => setField('priority', p.key)}
+                                        className={`flex-1 rounded-xl border py-2.5 text-xs font-bold capitalize transition ${form.priority === p.key
+                                            ? p.key === 'urgent'
+                                                ? 'border-red-500 bg-red-500 text-white shadow-xs'
+                                                : p.key === 'high'
+                                                    ? 'border-amber-500 bg-amber-500 text-white shadow-xs'
+                                                    : 'border-emerald-500 bg-emerald-500 text-white shadow-xs'
+                                            : 'border-border bg-surface text-muted hover:border-text/40'
+                                            }`}
+                                    >
+                                        {p.label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        {/* Scheduled Date */}
+                        <div>
+                            <label className={labelClass}>
+                                Scheduled Date <span className="text-red-500">*</span>
                             </label>
-                            <div className="relative mt-1.5">
-                                <Calendar
-                                    size={15}
-                                    className="pointer-events-none absolute left-3.5 top-2.5 text-muted"
-                                />
+                            <div className="relative">
                                 <input
-                                    id="scheduledDate"
                                     type="date"
-                                    min={getToday()}
                                     value={form.scheduledDate}
-                                    onChange={(event) =>
-                                        set('scheduledDate', event.target.value)
-                                    }
-                                    className={`${inputClass(!!errors.scheduledDate)} pl-10`}
+                                    onChange={(e) => setField('scheduledDate', e.target.value)}
+                                    className={inputClass(Boolean(errors.scheduledDate))}
                                 />
                             </div>
                             {errors.scheduledDate && (
-                                <p className="mt-1 text-[11px] text-red-500">
-                                    {errors.scheduledDate}
+                                <p className="mt-1 text-[11px] font-medium text-red-500">{errors.scheduledDate}</p>
+                            )}
+                        </div>
+
+                        {/* Scheduled Time */}
+                        <div>
+                            <label className={labelClass}>Scheduled Time</label>
+                            <input
+                                type="time"
+                                step="1"
+                                placeholder="10:30:00"
+                                value={form.scheduledTime}
+                                onChange={(e) => setField('scheduledTime', e.target.value)}
+                                className={inputClass()}
+                            />
+                        </div>
+
+                        {/* Estimated Amount */}
+                        <div>
+                            <label className={labelClass}>Estimated Amount (₹)</label>
+                            <div className="relative">
+                                <span className="pointer-events-none absolute left-3 top-4 text-xs font-bold text-muted">
+                                    ₹
+                                </span>
+                                <input
+                                    type="number"
+                                    placeholder="e.g. 1500"
+                                    min="0"
+                                    step="50"
+                                    value={form.estimatedAmount}
+                                    onChange={(e) => setField('estimatedAmount', e.target.value)}
+                                    className={`${inputClass(Boolean(errors.estimatedAmount))} pl-7`}
+                                />
+                            </div>
+                            {errors.estimatedAmount && (
+                                <p className="mt-1 text-[11px] font-medium text-red-500">{errors.estimatedAmount}</p>
+                            )}
+                        </div>
+
+                        {/* Assign Technician */}
+                        <div className="sm:col-span-2 lg:col-span-3">
+                            <label className={labelClass}>Assign Technician (Optional)</label>
+                            <select
+                                value={form.technicianId}
+                                onChange={(e) => setField('technicianId', e.target.value)}
+                                className={inputClass()}
+                            >
+                                <option value="">-- Leave Unassigned --</option>
+                                {technicians.map((tech) => (
+                                    <option key={tech.id} value={String(tech.id)}>
+                                        {tech.full_name} {tech.is_available === false ? '(Busy)' : '(Available)'}
+                                    </option>
+                                ))}
+                            </select>
+                            {isLoadingTechnicians && (
+                                <p className="mt-1 text-[11px] text-muted flex items-center gap-1">
+                                    <RefreshCw size={11} className="animate-spin" /> Loading technicians...
                                 </p>
                             )}
                         </div>
-                    </div>
-                </section>
 
-                {/* Remarks */}
-                <section className="overflow-hidden rounded-2xl border border-border/80 bg-surface shadow-xs">
-                    <div className="border-b border-border/70 bg-neutral-light/30 px-5 py-3.5">
-                        <div className="flex items-center gap-2">
-                            <FileText size={16} className="text-primary" />
-                            <h2 className="text-sm font-bold text-text">
-                                Remarks & Customer Instructions
-                            </h2>
-                        </div>
-                        <p className="mt-1 text-[11px] text-muted">
-                            Add diagnostic notes or special instructions.
-                        </p>
-                    </div>
-
-                    <div className="p-5 sm:p-6">
-                        <textarea
-                            id="remarks"
-                            rows={3}
-                            value={form.remarks}
-                            onChange={(event) => set('remarks', event.target.value)}
-                            placeholder="e.g. Check indoor unit water leakage. Customer prefers a visit around 3:30 PM."
-                            maxLength={500}
-                            className={inputClass()}
-                        />
-
-                        <div className="mt-1 flex justify-between text-[11px] text-muted">
-                            <span>Optional technician instructions</span>
-                            <span>{form.remarks.length}/500</span>
+                        {/* Problem Description */}
+                        <div className="sm:col-span-2 lg:col-span-3">
+                            <label className={labelClass}>
+                                Problem Description <span className="text-red-500">*</span>
+                            </label>
+                            <textarea
+                                rows={3}
+                                placeholder="Describe the problem reported by customer (e.g. AC not cooling, fan making loud noise)..."
+                                value={form.problemDescription}
+                                onChange={(e) => setField('problemDescription', e.target.value)}
+                                className={inputClass(Boolean(errors.problemDescription))}
+                            />
+                            {errors.problemDescription && (
+                                <p className="mt-1 text-[11px] font-medium text-red-500">{errors.problemDescription}</p>
+                            )}
                         </div>
                     </div>
-                </section>
+                </div>
 
-                {/* Bottom actions */}
-                <div className="flex flex-col-reverse items-center justify-between gap-3 rounded-2xl border border-border/80 bg-surface px-5 py-4 shadow-xs sm:flex-row sm:px-6">
+                {/* Form Actions */}
+                <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-end">
                     <button
                         type="button"
                         onClick={handleCancel}
                         disabled={isSubmitting}
-                        className="w-full rounded-xl border border-border px-4 py-2.5 text-xs font-bold text-text hover:bg-neutral-light disabled:opacity-50 sm:w-auto"
+                        className="rounded-xl border border-border bg-surface px-5 py-2.5 text-xs font-bold text-text hover:bg-neutral-light disabled:opacity-50 transition"
                     >
                         Cancel
                     </button>
@@ -893,12 +674,19 @@ export default function AddWorkPage({
                     <button
                         type="submit"
                         disabled={isSubmitting}
-                        className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-primary px-6 py-2.5 text-xs font-bold text-white transition hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto"
+                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-6 py-2.5 text-xs font-bold text-white hover:bg-primary-hover shadow-xs disabled:opacity-60 transition"
                     >
-                        <Plus size={16} />
-                        {isSubmitting
-                            ? 'Creating Work Order...'
-                            : 'Create & Dispatch Work Order'}
+                        {isSubmitting ? (
+                            <>
+                                <RefreshCw size={14} className="animate-spin" />
+                                Submitting to /api/v1/jobs/...
+                            </>
+                        ) : (
+                            <>
+                                <Plus size={15} />
+                                Create Work Order
+                            </>
+                        )}
                     </button>
                 </div>
             </form>

@@ -43,8 +43,8 @@ function formatLabel(value: string | null | undefined): string {
         .replace(/\b\w/g, (character) => character.toUpperCase())
 }
 
-function priorityClass(priority: string): string {
-    switch (priority.toLowerCase()) {
+function priorityClass(priority?: string): string {
+    switch ((priority || '').toLowerCase()) {
         case 'urgent':
             return 'bg-red-100 text-red-700'
         case 'high':

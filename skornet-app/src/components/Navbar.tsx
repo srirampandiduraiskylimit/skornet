@@ -11,13 +11,16 @@ interface NavbarProps {
 const pageTitles: Record<string, string> = {
     '/dashboard': 'Dashboard',
     '/owner': 'Owner Details',
+    '/users': 'User Management',
     '/technician': 'Technicians',
     '/work': 'Work Orders',
+    '/transfers': 'Transfer Work',
+    '/transfer-work': 'Transfer Work',
 }
 
 export default function Navbar({ onMenuClick }: NavbarProps) {
     const { pathname } = useLocation()
-    const { user, isOwner, isSuperAdmin, logout } = useAuth()
+    const { user, isOwner, isSuperAdmin, isAdmin, roleTitle, logout } = useAuth()
     const title = isOwner
         ? (pathname === '/dashboard'
             ? 'Owner Dashboard'
@@ -27,17 +30,23 @@ export default function Navbar({ onMenuClick }: NavbarProps) {
                     ? 'My Technicians'
                     : pathname === '/work'
                         ? 'My Work Orders'
-                        : pageTitles[pathname] ?? 'Skornet')
+                        : pathname === '/transfers' || pathname === '/transfer-work'
+                            ? 'Transfer Work'
+                            : pageTitles[pathname] ?? 'Skornet')
         : pageTitles[pathname] ?? 'Skornet'
 
     const displayName = user?.full_name || user?.fullName || 'User'
-    const roleLabel = isSuperAdmin
-        ? 'Platform Admin'
-        : isOwner
-            ? 'Owner'
-            : user?.role
-                ? user.role.charAt(0).toUpperCase() + user.role.slice(1)
-                : 'User'
+    const roleLabel =
+        roleTitle ||
+        (isSuperAdmin
+            ? 'Platform Admin'
+            : isAdmin
+                ? 'Admin'
+                : isOwner
+                    ? 'Owner'
+                    : user?.role
+                        ? user.role.charAt(0).toUpperCase() + user.role.slice(1)
+                        : 'User')
 
     return (
         <header className="sticky top-0 z-30 flex h-16 shrink-0 items-center justify-between border-b border-border bg-surface px-4 sm:px-6">

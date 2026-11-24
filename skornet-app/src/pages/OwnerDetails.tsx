@@ -1,48 +1,152 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
+    AlertTriangle,
     Building2,
+    Check,
     CheckCircle2,
+    Clock,
     Eye,
+    Loader2,
+    Mail,
+    MapPin,
+    MoreHorizontal,
+    Phone,
     Plus,
-    Search,
-    Users,
+    Power,
+    Trash2,
     X,
+    XCircle,
 } from 'lucide-react'
+
+import MuiReactTable, { type ColumnDef } from '../components/MuiReactTable'
 
 import type {
     Owner,
-    OwnerCreateRequest,
     OwnerForm,
+    OwnerUpdatePayload,
 } from '../types/owner.types'
 
 import {
+    activateOwnerService,
+    approveOwnerService,
     createOwnerService,
+    deactivateOwnerService,
+    deleteOwnerService,
     getOwnersService,
+    rejectOwnerService,
+    updateOwnerService,
 } from '../services/owner.service'
 
 import AddOwnerPage from './AddOwnerPage'
+import Toast from '../components/Toast'
+import type { ToastType } from '../components/Toast'
 
 type PageView = 'list' | 'add'
-type ActiveFilter = 'all' | 'active' | 'inactive'
+type StatusTab = 'all' | 'pending' | 'approved' | 'rejected' | 'active' | 'inactive'
 
-const PAGE_SIZE = 10
+interface ViewEditFormData {
+    business_name: string
+    contact_person_name: string
+    contact_phone: string
+    business_email: string
+    business_phone: string
+    alternative_phone: string
+    pan_number: string
+    gst_number: string
+    address: string
+    city: string
+    state: string
+    postal_code: string
+}
+
+interface MenuAnchor {
+    owner: Owner
+    top: number
+    left: number
+    openUpward: boolean
+}
+
+const initialFormData: ViewEditFormData = {
+    business_name: '',
+    contact_person_name: '',
+    contact_phone: '',
+    business_email: '',
+    business_phone: '',
+    alternative_phone: '',
+    pan_number: '',
+    gst_number: '',
+    address: '',
+    city: '',
+    state: '',
+    postal_code: '',
+}
 
 export default function OwnerDetails() {
     const [owners, setOwners] = useState<Owner[]>([])
     const [view, setView] = useState<PageView>('list')
-    const [search, setSearch] = useState('')
-    const [activeFilter, setActiveFilter] = useState<ActiveFilter>('all')
+    const [statusTab, setStatusTab] = useState<StatusTab>('all')
 
-    const [notice, setNotice] = useState('')
+    const [toast, setToast] = useState<{
+        message: string
+        title: string
+        type: ToastType
+    } | null>(null)
+
     const [errorMessage, setErrorMessage] = useState('')
-    const [selectedOwner, setSelectedOwner] = useState<Owner | null>(null)
+
+    // Combined View + Edit modal state
+    const [viewEditOwner, setViewEditOwner] = useState<Owner | null>(null)
+    const [formData, setFormData] = useState<ViewEditFormData>(initialFormData)
+    const [formErrors, setFormErrors] = useState<Partial<Record<keyof ViewEditFormData, string>>>({})
+    const [isSaving, setIsSaving] = useState(false)
+    const [saveApiError, setSaveApiError] = useState('')
+
+    // Delete confirmation modal states
+    const [deletingOwner, setDeletingOwner] = useState<Owner | null>(null)
+    const [isDeleting, setIsDeleting] = useState(false)
+
+    // Rejection modal states
+    const [rejectModalOwner, setRejectModalOwner] = useState<Owner | null>(null)
+    const [rejectionReason, setRejectionReason] = useState('')
+    const [isRejecting, setIsRejecting] = useState(false)
+
+    // Approval action loading states
+    const [approvingOwnerId, setApprovingOwnerId] = useState<string | null>(null)
+
+    // Floating action menu (fixed coords outside table overflow)
+    const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null)
+
+    // Action loading indicator for activate/deactivate
+    const [actionLoadingId, setActionLoadingId] = useState<string | null>(null)
 
     const [loadingOwners, setLoadingOwners] = useState(false)
-    const [page, setPage] = useState(1)
-    const [total, setTotal] = useState(0)
     const [refreshKey, setRefreshKey] = useState(0)
 
-    // Fetch owners from the backend.
+    const showToast = (message: string, type: ToastType = 'success', title?: string) => {
+        setToast({
+            message,
+            type,
+            title: title || (type === 'success' ? 'Success' : type === 'error' ? 'Error' : 'Notification'),
+        })
+    }
+
+    // Auto-dismiss floating menu on click outside, scroll, or resize
+    useEffect(() => {
+        if (!menuAnchor) return
+
+        const handleDismiss = () => setMenuAnchor(null)
+        window.addEventListener('click', handleDismiss)
+        window.addEventListener('scroll', handleDismiss, true)
+        window.addEventListener('resize', handleDismiss)
+
+        return () => {
+            window.removeEventListener('click', handleDismiss)
+            window.removeEventListener('scroll', handleDismiss, true)
+            window.removeEventListener('resize', handleDismiss)
+        }
+    }, [menuAnchor])
+
+    // Fetch owners list from backend
     useEffect(() => {
         let cancelled = false
 
@@ -52,19 +156,12 @@ export default function OwnerDetails() {
 
             try {
                 const result = await getOwnersService({
-                    search: search.trim() || undefined,
-                    is_active:
-                        activeFilter === 'all'
-                            ? undefined
-                            : activeFilter === 'active',
-                    page,
-                    size: PAGE_SIZE,
+                    size: 100,
+                    page_size: 100,
                 })
 
                 if (cancelled) return
-
                 setOwners(result.owners)
-                setTotal(result.total)
             } catch (error: unknown) {
                 if (cancelled) return
 
@@ -74,7 +171,6 @@ export default function OwnerDetails() {
                         : 'Unable to load owners.',
                 )
                 setOwners([])
-                setTotal(0)
             } finally {
                 if (!cancelled) {
                     setLoadingOwners(false)
@@ -87,41 +183,596 @@ export default function OwnerDetails() {
         return () => {
             cancelled = true
         }
-    }, [search, activeFilter, page, refreshKey])
+    }, [refreshKey])
 
     const handleAddOwner = async (form: OwnerForm): Promise<void> => {
-        setNotice('')
         setErrorMessage('')
 
-        const payload: OwnerCreateRequest = {
-            company_name: form.companyName.trim(),
-            registered_address: form.registeredAddress.trim(),
-            pan_no: form.panNo.trim().toUpperCase(),
-            gst_no: form.gstNo.trim().toUpperCase(),
-            owner_name: form.ownerName.trim(),
-            contact_person_name: form.contactPersonName.trim(),
-            contact_details: form.contactDetails.trim(),
-            mobile_no: form.mobileNo.trim(),
-            telephone_no: form.telephoneNo.trim(),
-            alternative_phone_no: form.alternativePhone.trim(),
-            email_id: form.email.trim(),
-        }
+        const response = await createOwnerService(form)
 
-        // If creation fails, AddOwnerPage can display the thrown error.
-        const response = await createOwnerService(payload)
-
-        setNotice(response.message || 'Owner registered successfully.')
-        setSearch('')
-        setActiveFilter('all')
-        setPage(1)
+        showToast(response.message || 'Owner registered successfully.', 'success')
+        setStatusTab('all')
         setView('list')
 
-        // Fetch the saved record from the backend instead of relying on
-        // a temporary frontend-only owner record.
         setRefreshKey((current) => current + 1)
     }
 
-    const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+    // Open unified View & Edit form modal
+    const handleOpenViewEdit = (owner: Owner) => {
+        setViewEditOwner(owner)
+        setFormData({
+            business_name: owner.business_name || owner.company_name || owner.businessName || '',
+            contact_person_name: owner.contact_person_name || owner.contactPersonName || owner.ownerName || owner.fullName || '',
+            contact_phone: owner.contact_phone || owner.mobileNo || owner.phone || '',
+            business_email: owner.business_email || owner.email || '',
+            business_phone: owner.business_phone || owner.telephoneNo || '',
+            alternative_phone: owner.alternative_phone || '',
+            pan_number: owner.pan_number || owner.panNo || '',
+            gst_number: owner.gst_number || owner.gstNo || '',
+            address: owner.address || owner.registeredAddress || owner.addressLine || '',
+            city: owner.city || '',
+            state: owner.state || '',
+            postal_code: owner.postal_code || owner.pincode || '',
+        })
+        setFormErrors({})
+        setSaveApiError('')
+    }
+
+    const validateForm = (): boolean => {
+        const errors: Partial<Record<keyof ViewEditFormData, string>> = {}
+
+        if (!formData.business_name.trim()) {
+            errors.business_name = 'Business name is required'
+        }
+        if (!formData.contact_person_name.trim()) {
+            errors.contact_person_name = 'Contact person name is required'
+        }
+        if (!formData.contact_phone.trim()) {
+            errors.contact_phone = 'Contact phone is required'
+        } else if (!/^\d{10}$/.test(formData.contact_phone.trim())) {
+            errors.contact_phone = 'Phone number must be exactly 10 digits'
+        }
+        if (!formData.business_email.trim()) {
+            errors.business_email = 'Business email is required'
+        } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.business_email.trim())) {
+            errors.business_email = 'Please enter a valid email address'
+        }
+        if (formData.pan_number.trim() && !/^[A-Za-z0-9]{10}$/.test(formData.pan_number.trim())) {
+            errors.pan_number = 'PAN must be 10 alphanumeric characters'
+        }
+        if (formData.gst_number.trim() && !/^[A-Za-z0-9]{15}$/.test(formData.gst_number.trim())) {
+            errors.gst_number = 'GST must be 15 alphanumeric characters'
+        }
+
+        setFormErrors(errors)
+        return Object.keys(errors).length === 0
+    }
+
+    // Save changes via PUT /api/v1/owners/{owner_id}
+    const handleSaveViewEdit = async (e: React.FormEvent) => {
+        e.preventDefault()
+        if (!viewEditOwner) return
+        if (!validateForm()) return
+
+        setIsSaving(true)
+        setSaveApiError('')
+
+        try {
+            const payload: OwnerUpdatePayload = {
+                ...(viewEditOwner.user_id ? { user_id: viewEditOwner.user_id } : {}),
+                business_name: formData.business_name.trim(),
+                contact_person_name: formData.contact_person_name.trim(),
+                contact_phone: formData.contact_phone.trim(),
+                business_email: formData.business_email.trim(),
+                business_phone: formData.business_phone.trim(),
+                alternative_phone: formData.alternative_phone.trim(),
+                pan_number: formData.pan_number.trim().toUpperCase(),
+                gst_number: formData.gst_number.trim().toUpperCase(),
+                address: formData.address.trim(),
+                city: formData.city.trim(),
+                state: formData.state.trim(),
+                postal_code: formData.postal_code.trim(),
+            }
+
+            await updateOwnerService(viewEditOwner.id, payload)
+            showToast('Owner details updated successfully.', 'success')
+            setViewEditOwner(null)
+            setRefreshKey((k) => k + 1)
+        } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : 'Failed to update owner'
+            setSaveApiError(msg)
+        } finally {
+            setIsSaving(false)
+        }
+    }
+
+    // Toggle Activate / Deactivate status
+    const handleToggleStatus = async (owner: Owner) => {
+        const ownerIdStr = String(owner.id)
+        setActionLoadingId(ownerIdStr)
+        const isCurrentlyActive = Boolean(owner.isActive ?? owner.is_active)
+
+        try {
+            if (isCurrentlyActive) {
+                await deactivateOwnerService(owner.id)
+                showToast(`Owner "${owner.business_name || owner.company_name || 'profile'}" deactivated successfully.`, 'success')
+            } else {
+                await activateOwnerService(owner.id)
+                showToast(`Owner "${owner.business_name || owner.company_name || 'profile'}" activated successfully.`, 'success')
+            }
+            setRefreshKey((k) => k + 1)
+        } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : `Failed to ${isCurrentlyActive ? 'deactivate' : 'activate'} owner`
+            showToast(msg, 'error')
+        } finally {
+            setActionLoadingId(null)
+        }
+    }
+
+    // Delete owner
+    const handleConfirmDelete = async () => {
+        if (!deletingOwner) return
+
+        setIsDeleting(true)
+        try {
+            await deleteOwnerService(deletingOwner.id)
+            showToast(`Owner "${deletingOwner.business_name || deletingOwner.company_name || 'profile'}" deleted successfully.`, 'success')
+            setDeletingOwner(null)
+            setRefreshKey((k) => k + 1)
+        } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : 'Failed to delete owner'
+            showToast(msg, 'error')
+        } finally {
+            setIsDeleting(false)
+        }
+    }
+
+    // Approve owner registration
+    const handleApproveOwner = async (owner: Owner) => {
+        const ownerId = String(owner.id)
+        setApprovingOwnerId(ownerId)
+
+        try {
+            await approveOwnerService(owner.id)
+            showToast(
+                `Owner "${owner.business_name || owner.company_name || 'profile'}" approved and activated.`,
+                'success',
+                'Owner Approved',
+            )
+            setRefreshKey((k) => k + 1)
+            if (viewEditOwner && String(viewEditOwner.id) === ownerId) {
+                setViewEditOwner((prev) =>
+                    prev
+                        ? {
+                              ...prev,
+                              approval_status: 'approved',
+                              approvalStatus: 'approved',
+                              is_active: true,
+                              isActive: true,
+                          }
+                        : prev,
+                )
+            }
+        } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : 'Failed to approve owner registration'
+            showToast(msg, 'error', 'Approval Failed')
+        } finally {
+            setApprovingOwnerId(null)
+        }
+    }
+
+    // Open reject modal
+    const handleOpenRejectModal = (owner: Owner) => {
+        setRejectModalOwner(owner)
+        setRejectionReason('')
+    }
+
+    // Confirm reject owner registration
+    const handleConfirmReject = async () => {
+        if (!rejectModalOwner) return
+
+        setIsRejecting(true)
+        try {
+            await rejectOwnerService(rejectModalOwner.id, rejectionReason)
+            showToast(
+                `Owner "${rejectModalOwner.business_name || rejectModalOwner.company_name || 'profile'}" registration rejected.`,
+                'info',
+                'Registration Rejected',
+            )
+            const rejectedId = String(rejectModalOwner.id)
+            const reason = rejectionReason
+            setRejectModalOwner(null)
+            setRejectionReason('')
+            setRefreshKey((k) => k + 1)
+            if (viewEditOwner && String(viewEditOwner.id) === rejectedId) {
+                setViewEditOwner((prev) =>
+                    prev
+                        ? {
+                              ...prev,
+                              approval_status: 'rejected',
+                              approvalStatus: 'rejected',
+                              rejection_reason: reason,
+                              rejectionReason: reason,
+                          }
+                        : prev,
+                )
+            }
+        } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : 'Failed to reject owner registration'
+            showToast(msg, 'error', 'Rejection Failed')
+        } finally {
+            setIsRejecting(false)
+        }
+    }
+
+    // Status counts for toolbar tabs
+    const counts = useMemo(() => {
+        const total = owners.length
+        const pending = owners.filter(
+            (o) => (o.approval_status || o.approvalStatus || 'pending').toLowerCase() === 'pending',
+        ).length
+        const approved = owners.filter(
+            (o) => (o.approval_status || o.approvalStatus || '').toLowerCase() === 'approved',
+        ).length
+        const rejected = owners.filter(
+            (o) => (o.approval_status || o.approvalStatus || '').toLowerCase() === 'rejected',
+        ).length
+        const active = owners.filter((o) => Boolean(o.isActive ?? o.is_active)).length
+        const inactive = total - active
+        return { all: total, pending, approved, rejected, active, inactive }
+    }, [owners])
+
+    // Unique cities count
+    const uniqueCitiesCount = useMemo(() => {
+        const set = new Set(owners.map((o) => o.city?.trim()).filter(Boolean))
+        return set.size
+    }, [owners])
+
+    // Tab-filtered owners
+    const tabFilteredOwners = useMemo(() => {
+        if (statusTab === 'pending') {
+            return owners.filter(
+                (o) => (o.approval_status || o.approvalStatus || 'pending').toLowerCase() === 'pending',
+            )
+        }
+        if (statusTab === 'approved') {
+            return owners.filter(
+                (o) => (o.approval_status || o.approvalStatus || '').toLowerCase() === 'approved',
+            )
+        }
+        if (statusTab === 'rejected') {
+            return owners.filter(
+                (o) => (o.approval_status || o.approvalStatus || '').toLowerCase() === 'rejected',
+            )
+        }
+        if (statusTab === 'active') {
+            return owners.filter((o) => Boolean(o.isActive ?? o.is_active))
+        }
+        if (statusTab === 'inactive') {
+            return owners.filter((o) => !Boolean(o.isActive ?? o.is_active))
+        }
+        return owners
+    }, [owners, statusTab])
+
+    const statusTabs = [
+        { key: 'all' as const, label: 'All Owners', count: counts.all },
+        { key: 'pending' as const, label: 'Pending Approval', count: counts.pending, alert: counts.pending > 0 },
+        { key: 'approved' as const, label: 'Approved', count: counts.approved },
+        { key: 'rejected' as const, label: 'Rejected', count: counts.rejected },
+        { key: 'active' as const, label: 'Active', count: counts.active },
+        { key: 'inactive' as const, label: 'Inactive', count: counts.inactive },
+    ]
+
+    // Columns definition with sorting, filtering, hiding, and resizing (matching Technician page)
+    const columns: ColumnDef<Owner>[] = useMemo(
+        () => [
+            {
+                id: 'company',
+                header: 'Company / Business',
+                accessorFn: (o) => o.companyName || o.businessName || o.business_name || '',
+                enableSorting: true,
+                enableFiltering: true,
+                filterType: 'text',
+                cell: ({ row }) => {
+                    const name = row.companyName || row.businessName || row.business_name || '—'
+                    const gst = row.gstNo || row.gst_number
+                    return (
+                        <div className="flex items-center gap-2.5">
+                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-light text-xs font-extrabold text-primary ring-1 ring-primary/20 shadow-2xs">
+                                {name.slice(0, 1).toUpperCase()}
+                            </div>
+                            <div className="min-w-0">
+                                <p className="truncate text-xs font-bold text-text hover:text-primary transition-colors">
+                                    {name}
+                                </p>
+                                <p className="truncate text-[11px] text-muted font-mono mt-0.5">
+                                    {gst ? `GST: ${gst}` : 'GST not provided'}
+                                </p>
+                            </div>
+                        </div>
+                    )
+                },
+            },
+            {
+                id: 'owner_name',
+                header: 'Owner / Contact Person',
+                accessorFn: (o) =>
+                    o.contactPersonName ||
+                    o.contact_person_name ||
+                    o.ownerName ||
+                    o.fullName ||
+                    o.full_name ||
+                    '',
+                enableSorting: true,
+                enableFiltering: true,
+                filterType: 'text',
+                cell: ({ row }) => {
+                    const personName =
+                        row.contactPersonName ||
+                        row.contact_person_name ||
+                        row.ownerName ||
+                        row.fullName ||
+                        row.full_name ||
+                        '—'
+                    const role = row.roleName || row.role_name || 'Admin'
+                    return (
+                        <div>
+                            <p className="text-xs font-semibold text-text">{personName}</p>
+                            <span className="inline-flex items-center rounded-md bg-neutral-light px-1.5 py-0.5 text-[10px] font-medium text-muted mt-0.5">
+                                {role}
+                            </span>
+                        </div>
+                    )
+                },
+            },
+            {
+                id: 'contact',
+                header: 'Contact Details',
+                accessorFn: (o) =>
+                    [
+                        o.email,
+                        o.businessEmail,
+                        o.business_email,
+                        o.phone,
+                        o.mobileNo,
+                        o.contact_phone,
+                        o.businessPhone,
+                        o.business_phone,
+                    ]
+                        .filter(Boolean)
+                        .join(' '),
+                enableSorting: true,
+                enableFiltering: true,
+                filterType: 'text',
+                cell: ({ row }) => {
+                    const email = row.businessEmail || row.business_email || row.email
+                    const phone = row.contact_phone || row.mobileNo || row.phone
+                    return (
+                        <div className="space-y-0.5 text-xs">
+                            <p className="flex items-center gap-1.5 text-text">
+                                <Mail size={12} className="text-muted shrink-0" />
+                                <span className="truncate">{email || '—'}</span>
+                            </p>
+                            <p className="flex items-center gap-1.5 text-muted tabular-nums">
+                                <Phone size={12} className="text-muted shrink-0" />
+                                <span>{phone ? `+91 ${phone}` : '—'}</span>
+                            </p>
+                        </div>
+                    )
+                },
+            },
+            {
+                id: 'pan_gst',
+                header: 'Tax & Compliance',
+                accessorFn: (o) =>
+                    [o.panNo, o.pan_number, o.gstNo, o.gst_number].filter(Boolean).join(' '),
+                enableSorting: true,
+                enableFiltering: true,
+                filterType: 'text',
+                cell: ({ row }) => {
+                    const pan = row.panNo || row.pan_number
+                    const gst = row.gstNo || row.gst_number
+                    return (
+                        <div className="space-y-0.5 font-mono text-[11px]">
+                            <p className="text-text">
+                                <span className="text-muted mr-1 font-sans text-[10px]">PAN:</span>
+                                {pan || '—'}
+                            </p>
+                            <p className="text-muted">
+                                <span className="text-muted mr-1 font-sans text-[10px]">GST:</span>
+                                {gst || '—'}
+                            </p>
+                        </div>
+                    )
+                },
+            },
+            {
+                id: 'location',
+                header: 'City & Location',
+                accessorFn: (o) =>
+                    [o.city, o.state, o.postal_code, o.pincode, o.address, o.registeredAddress]
+                        .filter(Boolean)
+                        .join(' '),
+                enableSorting: true,
+                enableFiltering: true,
+                filterType: 'text',
+                cell: ({ row }) => {
+                    const cityState = [row.city, row.state].filter(Boolean).join(', ')
+                    const pin = row.postal_code || row.pincode
+                    const address = row.address || row.registeredAddress || row.addressLine
+                    return (
+                        <div className="max-w-[200px] text-xs">
+                            <p className="flex items-center gap-1 font-semibold text-text">
+                                <MapPin size={12} className="text-muted shrink-0" />
+                                <span>{cityState || '—'}</span>
+                                {pin && <span className="text-muted font-normal">({pin})</span>}
+                            </p>
+                            {address && (
+                                <p className="truncate text-[11px] text-muted" title={address}>
+                                    {address}
+                                </p>
+                            )}
+                        </div>
+                    )
+                },
+            },
+            {
+                id: 'approval_status',
+                header: 'Approval',
+                accessorFn: (o) => (o.approval_status || o.approvalStatus || 'pending').toLowerCase(),
+                enableSorting: true,
+                enableFiltering: true,
+                filterType: 'select',
+                filterOptions: [
+                    { label: 'Pending', value: 'pending' },
+                    { label: 'Approved', value: 'approved' },
+                    { label: 'Rejected', value: 'rejected' },
+                ],
+                cell: ({ row }) => {
+                    const status = (row.approval_status || row.approvalStatus || 'pending').toLowerCase()
+                    if (status === 'approved') {
+                        return (
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                                <CheckCircle2 size={12} className="shrink-0 text-emerald-600" />
+                                Approved
+                            </span>
+                        )
+                    }
+                    if (status === 'rejected') {
+                        return (
+                            <div className="space-y-0.5">
+                                <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-200">
+                                    <XCircle size={12} className="shrink-0 text-rose-600" />
+                                    Rejected
+                                </span>
+                                {row.rejection_reason && (
+                                    <p className="max-w-[130px] truncate text-[10px] text-rose-600 font-medium" title={row.rejection_reason}>
+                                        {row.rejection_reason}
+                                    </p>
+                                )}
+                            </div>
+                        )
+                    }
+                    return (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700 ring-1 ring-amber-200">
+                            <Clock size={12} className="shrink-0 text-amber-600" />
+                            Pending
+                        </span>
+                    )
+                },
+            },
+            {
+                id: 'status',
+                header: 'Status',
+                accessorFn: (o) => (Boolean(o.isActive ?? o.is_active) ? 'Active' : 'Inactive'),
+                enableSorting: true,
+                enableFiltering: true,
+                filterType: 'select',
+                filterOptions: [
+                    { label: 'Active', value: 'Active' },
+                    { label: 'Inactive', value: 'Inactive' },
+                ],
+                cell: ({ row }) => {
+                    const isActive = Boolean(row.isActive ?? row.is_active)
+                    return (
+                        <span
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${isActive
+                                ? 'bg-success-light text-success ring-1 ring-success/20'
+                                : 'bg-neutral-light text-muted ring-1 ring-border'
+                                }`}
+                        >
+                            <span
+                                className={`h-1.5 w-1.5 rounded-full ${isActive ? 'bg-success' : 'bg-muted'
+                                    }`}
+                            />
+                            {isActive ? 'Active' : 'Inactive'}
+                        </span>
+                    )
+                },
+            },
+            {
+                id: 'actions',
+                header: 'Action',
+                align: 'right',
+                enableSorting: false,
+                enableFiltering: false,
+                enableHiding: false,
+                cell: ({ row }) => {
+                    const isMenuOpen = menuAnchor?.owner.id === row.id
+                    const isRowLoading = actionLoadingId === String(row.id) || approvingOwnerId === String(row.id)
+                    const approvalStatus = (row.approval_status || row.approvalStatus || 'pending').toLowerCase()
+
+                    return (
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                            {approvalStatus === 'pending' && (
+                                <>
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation()
+                                            void handleApproveOwner(row)
+                                        }}
+                                        disabled={isRowLoading}
+                                        title="Approve Owner"
+                                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 hover:text-emerald-700 transition cursor-pointer disabled:opacity-50"
+                                    >
+                                        <Check size={14} strokeWidth={2.5} />
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={(e) => {
+                                            e.stopPropagation()
+                                            handleOpenRejectModal(row)
+                                        }}
+                                        disabled={isRowLoading}
+                                        title="Reject Owner"
+                                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 hover:text-rose-700 transition cursor-pointer disabled:opacity-50"
+                                    >
+                                        <X size={14} strokeWidth={2.5} />
+                                    </button>
+                                </>
+                            )}
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.stopPropagation()
+                                    if (menuAnchor?.owner.id === row.id) {
+                                        setMenuAnchor(null)
+                                        return
+                                    }
+
+                                    const rect = e.currentTarget.getBoundingClientRect()
+                                    // If less than 250px of space below button, flip menu upwards!
+                                    const spaceBelow = window.innerHeight - rect.bottom
+                                    const openUpward = spaceBelow < 250
+
+                                    setMenuAnchor({
+                                        owner: row,
+                                        top: openUpward ? rect.top - 6 : rect.bottom + 6,
+                                        left: Math.max(16, rect.right - 192),
+                                        openUpward,
+                                    })
+                                }}
+                                title="Actions"
+                                aria-label="Open owner actions menu"
+                                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${isMenuOpen
+                                    ? 'border-primary bg-primary-light text-primary shadow-xs ring-2 ring-primary/25'
+                                    : 'border-border bg-surface text-muted hover:border-neutral hover:bg-neutral-light hover:text-text'
+                                    }`}
+                            >
+                                {isRowLoading ? (
+                                    <Loader2 size={15} className="animate-spin text-primary" />
+                                ) : (
+                                    <MoreHorizontal size={16} />
+                                )}
+                            </button>
+                        </div>
+                    )
+                },
+            },
+        ],
+        [menuAnchor, actionLoadingId, approvingOwnerId],
+    )
 
     if (view === 'add') {
         return (
@@ -137,488 +788,861 @@ export default function OwnerDetails() {
     }
 
     return (
-        <main className="min-h-screen bg-slate-50 px-4 py-6 sm:px-6 lg:px-8">
-            <div className="mx-auto max-w-7xl space-y-6">
-                {/* Header */}
-                <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-                    <div className="flex items-center gap-3">
+        <div className="w-full space-y-4 sm:space-y-5">
+            {/* Header + Add Button */}
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                    <h1 className="text-xl font-extrabold tracking-tight text-text sm:text-2xl">
+                        Owner Management
+                    </h1>
+                    <p className="text-xs text-muted">
+                        Business owners, registration profiles, tax compliance, and platform account status.
+                    </p>
+                </div>
+
+                <button
+                    type="button"
+                    onClick={() => {
+                        setErrorMessage('')
+                        setView('add')
+                    }}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.98] cursor-pointer"
+                >
+                    <Plus size={15} strokeWidth={2.5} />
+                    <span>Add Owner</span>
+                </button>
+            </div>
+
+            {/* Floating Toast Notification */}
+            {toast && (
+                <Toast
+                    message={toast.message}
+                    title={toast.title}
+                    type={toast.type}
+                    onClose={() => setToast(null)}
+                />
+            )}
+
+            {/* Error message */}
+            {errorMessage && (
+                <div
+                    role="alert"
+                    className="flex items-start gap-3 rounded-xl border border-danger/30 bg-danger-light p-4 text-xs font-semibold text-danger shadow-xs"
+                >
+                    <AlertTriangle size={16} className="shrink-0 mt-0.5" />
+                    <p className="flex-1">{errorMessage}</p>
+                    <button
+                        type="button"
+                        onClick={() => setErrorMessage('')}
+                        className="rounded-md p-1 hover:bg-danger/10"
+                        aria-label="Dismiss error"
+                    >
+                        <X size={15} />
+                    </button>
+                </div>
+            )}
+
+            {/* Stat Cards */}
+            <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div
+                    onClick={() => setStatusTab('all')}
+                    className="group rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-primary/40 transition-all cursor-pointer"
+                >
+                    <div className="flex items-center justify-between">
                         <div>
-                            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                                Owner Management
-                            </h1>
-                            <p className="mt-1 text-sm text-slate-500">
-                                Manage business owners and registration details.
+                            <div className="flex items-center gap-1.5">
+                                <p className="text-xs font-semibold text-muted">Total Owners</p>
+                            </div>
+                            <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-text">
+                                {counts.all}
                             </p>
                         </div>
+                        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary-light text-primary ring-1 ring-primary/20">
+                            <Building2 size={22} />
+                        </div>
                     </div>
+                </div>
+
+                <div
+                    onClick={() => setStatusTab('pending')}
+                    className={`group rounded-2xl border bg-surface p-4 shadow-card transition-all cursor-pointer ${
+                        counts.pending > 0
+                            ? 'border-amber-300 bg-amber-50/30 hover:border-amber-400 ring-2 ring-amber-200/50'
+                            : 'border-border hover:border-amber-300'
+                    }`}
+                >
+                    <div className="flex items-center justify-between">
+                        <div>
+                            <div className="flex items-center gap-1.5">
+                                <p className="text-xs font-semibold text-amber-800">Pending Approval</p>
+                                {counts.pending > 0 && (
+                                    <span className="flex h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
+                                )}
+                            </div>
+                            <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-amber-700">
+                                {counts.pending}
+                            </p>
+                        </div>
+                        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 ring-1 ring-amber-300">
+                            <Clock size={22} />
+                        </div>
+                    </div>
+                </div>
+
+                <div
+                    onClick={() => setStatusTab('active')}
+                    className="group rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-success/30 transition-all cursor-pointer"
+                >
+                    <div className="flex items-center justify-between">
+                        <div>
+                            <div className="flex items-center gap-1.5">
+                                <p className="text-xs font-semibold text-muted">Active Businesses</p>
+                            </div>
+                            <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-success">
+                                {counts.active}
+                            </p>
+                        </div>
+                        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-success-light text-success ring-1 ring-success/20">
+                            <CheckCircle2 size={22} />
+                        </div>
+                    </div>
+                </div>
+
+                <div className="group rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-neutral/60 transition-all">
+                    <div className="flex items-center justify-between">
+                        <div>
+                            <div className="flex items-center gap-1.5">
+                                <p className="text-xs font-semibold text-muted">Cities Represented</p>
+                            </div>
+                            <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-text">
+                                {uniqueCitiesCount}
+                            </p>
+                        </div>
+                        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-neutral-light text-muted ring-1 ring-border">
+                            <MapPin size={22} />
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            {/* MuiReactTable Implementation matching the Technician Page */}
+            {loadingOwners ? (
+                <div className="flex flex-col items-center justify-center rounded-2xl border border-border bg-surface p-16 shadow-card">
+                    <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary-light border-t-primary" />
+                    <p className="mt-4 text-xs font-semibold text-muted">Loading owners...</p>
+                </div>
+            ) : (
+                <MuiReactTable<Owner>
+                    data={tabFilteredOwners}
+                    columns={columns}
+                    getRowId={(o) => String(o.id)}
+                    onRowClick={(o) => handleOpenViewEdit(o)}
+                    initialPageSize={10}
+                    pageSizeOptions={[5, 10, 20, 50]}
+                    topToolbarSlot={
+                        <div className="flex flex-wrap items-center gap-2">
+                            <div className="inline-flex rounded-lg bg-neutral-light p-0.5" role="tablist">
+                                {statusTabs.map((t) => (
+                                    <button
+                                        key={t.key}
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={statusTab === t.key}
+                                        onClick={() => setStatusTab(t.key)}
+                                        className={`rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${statusTab === t.key
+                                            ? 'bg-surface text-text shadow-2xs font-bold'
+                                            : 'text-muted hover:text-text'
+                                            }`}
+                                    >
+                                        {t.label}{' '}
+                                        <span className="tabular-nums text-muted font-normal ml-0.5">
+                                            ({t.count})
+                                        </span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    }
+                    emptyMessage={
+                        statusTab !== 'all'
+                            ? `No ${statusTab} owners found.`
+                            : 'No owners registered yet.'
+                    }
+                    emptySubMessage="Try adjusting your search criteria, column filters, or register a new owner."
+                />
+            )}
+
+            {/* FLOATING ACTION MENU (Escapes Table Overflow completely) */}
+            {menuAnchor && (
+                <div
+                    onClick={(e) => e.stopPropagation()}
+                    style={{
+                        position: 'fixed',
+                        top: menuAnchor.openUpward ? undefined : `${menuAnchor.top}px`,
+                        bottom: menuAnchor.openUpward ? `${window.innerHeight - menuAnchor.top}px` : undefined,
+                        left: `${menuAnchor.left}px`,
+                        zIndex: 9999,
+                    }}
+                    className="w-52 rounded-2xl border border-border bg-surface p-1.5 shadow-2xl animate-in fade-in zoom-in-95 text-left font-sans"
+                >
+                    <button
+                        type="button"
+                        onClick={() => {
+                            const target = menuAnchor.owner
+                            setMenuAnchor(null)
+                            handleOpenViewEdit(target)
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-text transition hover:bg-neutral-light hover:text-primary cursor-pointer"
+                    >
+                        <Eye size={15} className="text-muted" />
+                        <span>View & Edit</span>
+                    </button>
+
+                    {/* Approve / Reject Actions for Pending Registrations */}
+                    {(menuAnchor.owner.approval_status || menuAnchor.owner.approvalStatus || 'pending').toLowerCase() === 'pending' && (
+                        <>
+                            <button
+                                type="button"
+                                disabled={approvingOwnerId === String(menuAnchor.owner.id)}
+                                onClick={() => {
+                                    const target = menuAnchor.owner
+                                    setMenuAnchor(null)
+                                    void handleApproveOwner(target)
+                                }}
+                                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-50 cursor-pointer disabled:opacity-50"
+                            >
+                                <Check size={15} className="text-emerald-600" />
+                                <span>Approve Owner</span>
+                            </button>
+
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const target = menuAnchor.owner
+                                    setMenuAnchor(null)
+                                    handleOpenRejectModal(target)
+                                }}
+                                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-50 cursor-pointer"
+                            >
+                                <XCircle size={15} className="text-rose-600" />
+                                <span>Reject Owner</span>
+                            </button>
+                        </>
+                    )}
+
+                    <button
+                        type="button"
+                        disabled={actionLoadingId === String(menuAnchor.owner.id)}
+                        onClick={() => {
+                            const target = menuAnchor.owner
+                            setMenuAnchor(null)
+                            handleToggleStatus(target)
+                        }}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-text transition hover:bg-neutral-light disabled:opacity-50 cursor-pointer"
+                    >
+                        <Power
+                            size={15}
+                            className={
+                                Boolean(menuAnchor.owner.isActive ?? menuAnchor.owner.is_active)
+                                    ? 'text-warning'
+                                    : 'text-success'
+                            }
+                        />
+                        <span>
+                            {Boolean(menuAnchor.owner.isActive ?? menuAnchor.owner.is_active)
+                                ? 'Deactivate'
+                                : 'Activate'}
+                        </span>
+                    </button>
+
+                    <div className="my-1 border-t border-border" />
 
                     <button
                         type="button"
                         onClick={() => {
-                            setNotice('')
-                            setErrorMessage('')
-                            setView('add')
+                            const target = menuAnchor.owner
+                            setMenuAnchor(null)
+                            setDeletingOwner(target)
                         }}
-                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-rose-600 px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-rose-700 focus:outline-none focus:ring-4 focus:ring-rose-100"
+                        className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-danger transition hover:bg-danger-light cursor-pointer"
                     >
-                        <Plus size={18} />
-                        Add Owner
+                        <Trash2 size={15} />
+                        <span>Delete Owner</span>
                     </button>
-                </header>
+                </div>
+            )}
 
-                {/* Success message */}
-                {notice && (
-                    <div
-                        role="status"
-                        className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-700"
-                    >
-                        <CheckCircle2 size={19} className="mt-0.5 shrink-0" />
-                        <p>{notice}</p>
-
-                        <button
-                            type="button"
-                            onClick={() => setNotice('')}
-                            className="ml-auto rounded-md p-1 hover:bg-emerald-100"
-                            aria-label="Dismiss success message"
-                        >
-                            <X size={16} />
-                        </button>
-                    </div>
-                )}
-
-                {/* Error message */}
-                {errorMessage && (
-                    <div
-                        role="alert"
-                        className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
-                    >
-                        <p>{errorMessage}</p>
-
-                        <button
-                            type="button"
-                            onClick={() => setErrorMessage('')}
-                            className="ml-auto rounded-md p-1 hover:bg-red-100"
-                            aria-label="Dismiss error message"
-                        >
-                            <X size={16} />
-                        </button>
-                    </div>
-                )}
-
-                {/* Summary cards */}
-                <section className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                        <div className="flex items-center justify-between gap-4">
-                            <div>
-                                <p className="text-sm font-medium text-slate-500">
-                                    Total owners
-                                </p>
-                                <p className="mt-2 text-3xl font-bold text-slate-900">
-                                    {total}
-                                </p>
-                            </div>
-
-                            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
-                                <Users size={22} />
-                            </div>
-                        </div>
-                    </div>
-
-                    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                        <div className="flex items-center justify-between gap-4">
-                            <div>
-                                <p className="text-sm font-medium text-slate-500">
-                                    Owners on this page
-                                </p>
-                                <p className="mt-2 text-3xl font-bold text-slate-900">
-                                    {owners.length}
-                                </p>
-                            </div>
-
-                            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
-                                <Search size={21} />
-                            </div>
-                        </div>
-                    </div>
-                </section>
-
-                {/* Owners table */}
-                <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                    <div className="flex flex-col gap-4 border-b border-slate-100 p-5 lg:flex-row lg:items-center lg:justify-between">
-                        <div>
-                            <h2 className="font-bold text-slate-900">
-                                Registered Owners
-                            </h2>
-                            <p className="mt-1 text-xs text-slate-500">
-                                Owner records retrieved from the server.
-                            </p>
-                        </div>
-
-                        <div className="flex flex-col gap-3 sm:flex-row">
-                            <div className="relative w-full sm:w-64">
-                                <Search
-                                    size={17}
-                                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
-                                />
-
-                                <input
-                                    type="search"
-                                    value={search}
-                                    onChange={(event) => {
-                                        setSearch(event.target.value)
-                                        setPage(1)
-                                    }}
-                                    placeholder="Search owners..."
-                                    aria-label="Search owners"
-                                    className="w-full rounded-xl border border-slate-200 py-2.5 pl-10 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-rose-500 focus:ring-4 focus:ring-rose-100"
-                                />
-                            </div>
-
-                            <select
-                                value={activeFilter}
-                                onChange={(event) => {
-                                    setActiveFilter(
-                                        event.target.value as ActiveFilter,
-                                    )
-                                    setPage(1)
-                                }}
-                                aria-label="Filter owners by status"
-                                className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700 outline-none focus:border-rose-500 focus:ring-4 focus:ring-rose-100"
-                            >
-                                <option value="all">All owners</option>
-                                <option value="active">Active</option>
-                                <option value="inactive">Inactive</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    {loadingOwners ? (
-                        <div className="flex flex-col items-center justify-center px-5 py-16 text-center">
-                            <div className="h-8 w-8 animate-spin rounded-full border-4 border-rose-100 border-t-rose-600" />
-                            <p className="mt-4 text-sm text-slate-500">
-                                Loading owners...
-                            </p>
-                        </div>
-                    ) : owners.length === 0 ? (
-                        <div className="flex flex-col items-center justify-center px-5 py-16 text-center">
-                            <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
-                                {search ? (
-                                    <Search size={25} />
-                                ) : (
-                                    <Building2 size={25} />
-                                )}
-                            </div>
-
-                            <h3 className="font-bold text-slate-800">
-                                {errorMessage
-                                    ? 'Unable to load owners'
-                                    : search
-                                        ? 'No matching owners'
-                                        : 'No owners available'}
-                            </h3>
-
-                            <p className="mt-2 max-w-sm text-sm text-slate-500">
-                                {errorMessage
-                                    ? 'Check the API connection and try again.'
-                                    : search
-                                        ? 'Try another company name, owner name, email, or phone number.'
-                                        : 'Register an owner to get started.'}
-                            </p>
-
-                            {errorMessage ? (
-                                <button
-                                    type="button"
-                                    onClick={() =>
-                                        setRefreshKey((current) => current + 1)
-                                    }
-                                    className="mt-5 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50"
-                                >
-                                    Try again
-                                </button>
-                            ) : !search ? (
-                                <button
-                                    type="button"
-                                    onClick={() => setView('add')}
-                                    className="mt-5 inline-flex items-center gap-2 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-700"
-                                >
-                                    <Plus size={16} />
-                                    Register Owner
-                                </button>
-                            ) : null}
-                        </div>
-                    ) : (
-                        <>
-                            <div className="overflow-x-auto">
-                                <table className="w-full min-w-[760px] text-left text-sm">
-                                    <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                                        <tr>
-                                            <th className="px-5 py-4 font-semibold">
-                                                Company
-                                            </th>
-                                            <th className="px-5 py-4 font-semibold">
-                                                Owner
-                                            </th>
-                                            <th className="px-5 py-4 font-semibold">
-                                                Email
-                                            </th>
-                                            <th className="px-5 py-4 font-semibold">
-                                                Mobile
-                                            </th>
-                                            <th className="px-5 py-4 font-semibold">
-                                                PAN
-                                            </th>
-                                            <th className="px-5 py-4 font-semibold">
-                                                Status
-                                            </th>
-                                            <th className="px-5 py-4 text-right font-semibold">
-                                                Action
-                                            </th>
-                                        </tr>
-                                    </thead>
-
-                                    <tbody className="divide-y divide-slate-100">
-                                        {owners.map((owner, index) => (
-                                            <tr
-                                                key={
-                                                    owner.id
-                                                        ? String(owner.id)
-                                                        : `${owner.email}-${index}`
-                                                }
-                                                className="transition hover:bg-slate-50"
-                                            >
-                                                <td className="px-5 py-4">
-                                                    <div className="flex items-center gap-3">
-                                                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 font-bold text-rose-600">
-                                                            {(
-                                                                owner.companyName ||
-                                                                owner.businessName ||
-                                                                'O'
-                                                            )
-                                                                .slice(0, 1)
-                                                                .toUpperCase()}
-                                                        </div>
-
-                                                        <div>
-                                                            <p className="font-semibold text-slate-800">
-                                                                {owner.companyName ||
-                                                                    owner.businessName ||
-                                                                    '—'}
-                                                            </p>
-                                                            <p className="mt-1 text-xs text-slate-500">
-                                                                {owner.gstNo ||
-                                                                    'GST not provided'}
-                                                            </p>
-                                                        </div>
-                                                    </div>
-                                                </td>
-
-                                                <td className="px-5 py-4 font-medium text-slate-700">
-                                                    {owner.ownerName ||
-                                                        owner.fullName ||
-                                                        '—'}
-                                                </td>
-
-                                                <td className="px-5 py-4 text-slate-600">
-                                                    {owner.email || '—'}
-                                                </td>
-
-                                                <td className="px-5 py-4 text-slate-600">
-                                                    {owner.mobileNo ||
-                                                        owner.phone ||
-                                                        '—'}
-                                                </td>
-
-                                                <td className="px-5 py-4 text-slate-600">
-                                                    {owner.panNo || '—'}
-                                                </td>
-
-                                                <td className="px-5 py-4">
-                                                    <span
-                                                        className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${owner.isActive
-                                                            ? 'bg-emerald-50 text-emerald-700'
-                                                            : 'bg-slate-100 text-slate-600'
-                                                            }`}
-                                                    >
-                                                        {owner.isActive
-                                                            ? 'Active'
-                                                            : 'Inactive'}
-                                                    </span>
-                                                </td>
-
-                                                <td className="px-5 py-4 text-right">
-                                                    <button
-                                                        type="button"
-                                                        onClick={() =>
-                                                            setSelectedOwner(owner)
-                                                        }
-                                                        className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
-                                                    >
-                                                        <Eye size={15} />
-                                                        View
-                                                    </button>
-                                                </td>
-                                            </tr>
-                                        ))}
-                                    </tbody>
-                                </table>
-                            </div>
-
-                            {/* Pagination */}
-                            <footer className="flex flex-col gap-3 border-t border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-                                <p className="text-sm text-slate-500">
-                                    {total === 0
-                                        ? 'No owners found'
-                                        : `Showing ${(page - 1) * PAGE_SIZE + 1}–${Math.min(
-                                            (page - 1) * PAGE_SIZE +
-                                            owners.length,
-                                            total,
-                                        )} of ${total} owners`}
-                                </p>
-
-                                <div className="flex items-center gap-2">
-                                    <button
-                                        type="button"
-                                        disabled={page <= 1 || loadingOwners}
-                                        onClick={() =>
-                                            setPage((current) =>
-                                                Math.max(1, current - 1),
-                                            )
-                                        }
-                                        className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-                                    >
-                                        Previous
-                                    </button>
-
-                                    <span className="px-2 text-sm text-slate-600">
-                                        Page {page} of {totalPages}
-                                    </span>
-
-                                    <button
-                                        type="button"
-                                        disabled={
-                                            loadingOwners ||
-                                            page >= totalPages ||
-                                            owners.length < PAGE_SIZE
-                                        }
-                                        onClick={() =>
-                                            setPage((current) => current + 1)
-                                        }
-                                        className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-                                    >
-                                        Next
-                                    </button>
-                                </div>
-                            </footer>
-                        </>
-                    )}
-                </section>
-            </div>
-
-            {/* Owner details modal */}
-            {selectedOwner && (
+            {/* REJECTION REASON MODAL */}
+            {rejectModalOwner && (
                 <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4"
-                    onMouseDown={(event) => {
-                        if (event.target === event.currentTarget) {
-                            setSelectedOwner(null)
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs"
+                    onMouseDown={(e) => {
+                        if (e.target === e.currentTarget && !isRejecting) {
+                            setRejectModalOwner(null)
                         }
                     }}
                 >
                     <section
                         role="dialog"
                         aria-modal="true"
-                        aria-labelledby="owner-dialog-title"
-                        className="w-full max-w-xl overflow-hidden rounded-2xl bg-white shadow-xl"
+                        aria-labelledby="reject-dialog-title"
+                        className="w-full max-w-md overflow-hidden rounded-2xl bg-surface p-6 shadow-2xl border border-border animate-in fade-in zoom-in-95"
                     >
-                        <header className="flex items-center justify-between border-b border-slate-100 px-6 py-5">
+                        <div className="flex items-center gap-3">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-danger-light text-danger">
+                                <AlertTriangle size={20} />
+                            </div>
                             <div>
-                                <h2
-                                    id="owner-dialog-title"
-                                    className="text-lg font-bold text-slate-900"
-                                >
-                                    Owner Details
+                                <h2 id="reject-dialog-title" className="text-base font-bold text-text">
+                                    Reject Owner Registration
                                 </h2>
-                                <p className="mt-1 text-sm text-slate-500">
-                                    Company registration information
+                                <p className="text-xs text-muted truncate max-w-[280px]">
+                                    {rejectModalOwner.business_name || rejectModalOwner.company_name || 'Owner Profile'}
                                 </p>
+                            </div>
+                        </div>
+
+                        <p className="mt-4 text-xs text-text leading-relaxed">
+                            Please specify the reason for rejecting this owner registration application. The owner profile status will be updated to rejected.
+                        </p>
+
+                        <div className="mt-3">
+                            <label htmlFor="rejectionReason" className="block text-xs font-semibold text-text mb-1.5">
+                                Rejection Reason
+                            </label>
+                            <textarea
+                                id="rejectionReason"
+                                rows={3}
+                                value={rejectionReason}
+                                onChange={(e) => setRejectionReason(e.target.value)}
+                                placeholder="e.g. Incomplete GST documentation or unverified business location..."
+                                className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text placeholder:text-muted outline-none focus:border-danger focus:ring-2 focus:ring-danger/20"
+                            />
+                        </div>
+
+                        <div className="mt-5 flex items-center justify-end gap-2.5">
+                            <button
+                                type="button"
+                                disabled={isRejecting}
+                                onClick={() => setRejectModalOwner(null)}
+                                className="rounded-xl border border-border px-4 py-2 text-xs font-semibold text-text hover:bg-neutral-light transition cursor-pointer disabled:opacity-50"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                disabled={isRejecting}
+                                onClick={handleConfirmReject}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-danger px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-danger-hover transition cursor-pointer disabled:opacity-50"
+                            >
+                                {isRejecting ? (
+                                    <>
+                                        <Loader2 size={13} className="animate-spin" />
+                                        Rejecting...
+                                    </>
+                                ) : (
+                                    <>
+                                        <XCircle size={14} />
+                                        Confirm Rejection
+                                    </>
+                                )}
+                            </button>
+                        </div>
+                    </section>
+                </div>
+            )}
+
+            {/* UNIFIED VIEW & EDIT OWNER MODAL */}
+            {viewEditOwner && (
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs"
+                    onMouseDown={(e) => {
+                        if (e.target === e.currentTarget && !isSaving) {
+                            setViewEditOwner(null)
+                        }
+                    }}
+                >
+                    <section
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="view-edit-dialog-title"
+                        className="w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden rounded-2xl bg-surface shadow-2xl"
+                    >
+                        <header className="flex items-center justify-between border-b border-border px-6 py-5">
+                            <div className="flex items-center gap-3">
+                                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary-light font-bold text-primary">
+                                    {(
+                                        formData.business_name ||
+                                        viewEditOwner.companyName ||
+                                        'O'
+                                    )
+                                        .slice(0, 1)
+                                        .toUpperCase()}
+                                </div>
+                                <div>
+                                    <div className="flex items-center gap-2">
+                                        <h2 id="view-edit-dialog-title" className="text-base font-bold text-text">
+                                            {formData.business_name || 'Owner Profile'}
+                                        </h2>
+                                        <span
+                                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${(viewEditOwner.isActive ?? viewEditOwner.is_active)
+                                                ? 'bg-success-light text-success ring-1 ring-success/20'
+                                                : 'bg-neutral-light text-muted ring-1 ring-border'
+                                                }`}
+                                        >
+                                            <span
+                                                className={`h-1.5 w-1.5 rounded-full ${(viewEditOwner.isActive ?? viewEditOwner.is_active)
+                                                    ? 'bg-success'
+                                                    : 'bg-muted'
+                                                    }`}
+                                            />
+                                            {(viewEditOwner.isActive ?? viewEditOwner.is_active) ? 'Active' : 'Inactive'}
+                                        </span>
+
+                                        {/* Approval Status Badge */}
+                                        {(() => {
+                                            const appStatus = (viewEditOwner.approval_status || viewEditOwner.approvalStatus || 'pending').toLowerCase()
+                                            if (appStatus === 'approved') {
+                                                return (
+                                                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                                                        <CheckCircle2 size={11} className="text-emerald-600" />
+                                                        Approved
+                                                    </span>
+                                                )
+                                            }
+                                            if (appStatus === 'rejected') {
+                                                return (
+                                                    <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-200">
+                                                        <XCircle size={11} className="text-rose-600" />
+                                                        Rejected
+                                                    </span>
+                                                )
+                                            }
+                                            return (
+                                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 ring-1 ring-amber-200">
+                                                    <Clock size={11} className="text-amber-600" />
+                                                    Pending Approval
+                                                </span>
+                                            )
+                                        })()}
+                                    </div>
+                                    <p className="mt-0.5 text-xs text-muted">
+                                        View owner registration details or edit and save changes.
+                                    </p>
+                                </div>
                             </div>
 
                             <button
                                 type="button"
-                                onClick={() => setSelectedOwner(null)}
-                                aria-label="Close owner details"
-                                className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100"
+                                disabled={isSaving}
+                                onClick={() => setViewEditOwner(null)}
+                                aria-label="Close modal"
+                                className="rounded-lg p-2 text-muted transition hover:bg-neutral-light hover:text-text disabled:opacity-40 cursor-pointer"
                             >
-                                <X size={19} />
+                                <X size={20} />
                             </button>
                         </header>
 
-                        <div className="grid grid-cols-1 gap-5 p-6 sm:grid-cols-2">
-                            {[
-                                [
-                                    'Company',
-                                    selectedOwner.companyName ||
-                                    selectedOwner.businessName,
-                                ],
-                                [
-                                    'Owner Name',
-                                    selectedOwner.ownerName ||
-                                    selectedOwner.fullName,
-                                ],
-                                [
-                                    'Contact Person',
-                                    selectedOwner.contactPersonName,
-                                ],
-                                ['Email', selectedOwner.email],
-                                [
-                                    'Mobile',
-                                    selectedOwner.mobileNo ||
-                                    selectedOwner.phone,
-                                ],
-                                [
-                                    'Telephone',
-                                    selectedOwner.telephoneNo ||
-                                    selectedOwner.businessPhone,
-                                ],
-                                [
-                                    'Alternative Phone',
-                                    selectedOwner.alternativePhone,
-                                ],
-                                ['PAN', selectedOwner.panNo],
-                                ['GST', selectedOwner.gstNo],
-                                [
-                                    'Registered Address',
-                                    selectedOwner.registeredAddress ||
-                                    selectedOwner.addressLine,
-                                ],
-                                [
-                                    'Additional Contact Details',
-                                    selectedOwner.contactDetails,
-                                ],
-                            ].map(([label, value]) => (
-                                <div key={label}>
-                                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                                        {label}
-                                    </p>
-                                    <p className="mt-1 break-words text-sm font-medium text-slate-800">
-                                        {value || '—'}
-                                    </p>
+                        {/* View + Edit Form Body */}
+                        <form onSubmit={handleSaveViewEdit} className="flex-1 overflow-y-auto p-6 space-y-6">
+                            {saveApiError && (
+                                <div className="rounded-xl border border-danger/30 bg-danger-light p-4 text-xs font-semibold text-danger">
+                                    {saveApiError}
                                 </div>
-                            ))}
-                        </div>
+                            )}
 
-                        <footer className="flex justify-end border-t border-slate-100 px-6 py-4">
-                            <button
-                                type="button"
-                                onClick={() => setSelectedOwner(null)}
-                                className="rounded-xl bg-slate-100 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-200"
-                            >
-                                Close
-                            </button>
-                        </footer>
+                            {/* Pending Approval Banner with Direct Actions */}
+                            {(viewEditOwner.approval_status || viewEditOwner.approvalStatus || 'pending').toLowerCase() === 'pending' && (
+                                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+                                    <div className="flex items-center gap-3">
+                                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-700">
+                                            <Clock size={18} />
+                                        </div>
+                                        <div>
+                                            <p className="text-xs font-bold text-amber-900">Registration Pending Approval</p>
+                                            <p className="text-[11px] text-amber-700">
+                                                Review the owner's company and tax details before approving access.
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <div className="flex items-center gap-2 self-end sm:self-auto">
+                                        <button
+                                            type="button"
+                                            disabled={approvingOwnerId === String(viewEditOwner.id)}
+                                            onClick={() => void handleApproveOwner(viewEditOwner)}
+                                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition cursor-pointer disabled:opacity-50"
+                                        >
+                                            <Check size={14} strokeWidth={2.5} />
+                                            Approve Owner
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleOpenRejectModal(viewEditOwner)}
+                                            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-rose-700 transition cursor-pointer"
+                                        >
+                                            <X size={14} strokeWidth={2.5} />
+                                            Reject
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Rejection Reason Notice */}
+                            {viewEditOwner.rejection_reason && (
+                                <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs">
+                                    <p className="font-bold text-rose-900">Rejection Reason</p>
+                                    <p className="text-rose-700 mt-0.5">{viewEditOwner.rejection_reason}</p>
+                                </div>
+                            )}
+
+                            {/* Section 1: Business Details */}
+                            <div>
+                                <h3 className="text-xs font-bold uppercase tracking-wider text-muted mb-3">
+                                    Business Information
+                                </h3>
+                                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                                    <div className="sm:col-span-2">
+                                        <label className="block text-xs font-semibold text-text mb-1">
+                                            Business / Company Name <span className="text-danger">*</span>
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={formData.business_name}
+                                            onChange={(e) =>
+                                                setFormData((prev) => ({ ...prev, business_name: e.target.value }))
+                                            }
+                                            className={`w-full rounded-xl border px-3.5 py-2.5 text-xs outline-none transition ${formErrors.business_name
+                                                ? 'border-danger bg-danger-light/30 focus:border-danger'
+                                                : 'border-border bg-surface focus:border-primary focus:ring-2 focus:ring-primary/20'
+                                                }`}
+                                        />
+                                        {formErrors.business_name && (
+                                            <p className="mt-1 text-xs text-danger">{formErrors.business_name}</p>
+                                        )}
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-semibold text-text mb-1">
+                                            PAN Number
+                                        </label>
+                                        <input
+                                            type="text"
+                                            maxLength={10}
+                                            value={formData.pan_number}
+                                            onChange={(e) =>
+                                                setFormData((prev) => ({ ...prev, pan_number: e.target.value.toUpperCase() }))
+                                            }
+                                            placeholder="ABCDE1234F"
+                                            className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs uppercase outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                        />
+                                        {formErrors.pan_number && (
+                                            <p className="mt-1 text-xs text-danger">{formErrors.pan_number}</p>
+                                        )}
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-semibold text-text mb-1">
+                                            GST Number
+                                        </label>
+                                        <input
+                                            type="text"
+                                            maxLength={15}
+                                            value={formData.gst_number}
+                                            onChange={(e) =>
+                                                setFormData((prev) => ({ ...prev, gst_number: e.target.value.toUpperCase() }))
+                                            }
+                                            placeholder="33ABCDE1234F1Z5"
+                                            className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs uppercase outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                        />
+                                        {formErrors.gst_number && (
+                                            <p className="mt-1 text-xs text-danger">{formErrors.gst_number}</p>
+                                        )}
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-semibold text-text mb-1">
+                                            Business Phone / Landline
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={formData.business_phone}
+                                            onChange={(e) =>
+                                                setFormData((prev) => ({ ...prev, business_phone: e.target.value }))
+                                            }
+                                            placeholder="0431-2456789"
+                                            className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-semibold text-text mb-1">
+                                            Alternative Phone
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={formData.alternative_phone}
+                                            onChange={(e) =>
+                                                setFormData((prev) => ({ ...prev, alternative_phone: e.target.value }))
+                                            }
+                                            placeholder="9845671230"
+                                            className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Section 2: Contact Person */}
+                            <div className="border-t border-border pt-5">
+                                <h3 className="text-xs font-bold uppercase tracking-wider text-muted mb-3">
+                                    Contact Person
+                                </h3>
+                                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                                    <div>
+                                        <label className="block text-xs font-semibold text-text mb-1">
+                                            Contact Person Name <span className="text-danger">*</span>
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={formData.contact_person_name}
+                                            onChange={(e) =>
+                                                setFormData((prev) => ({ ...prev, contact_person_name: e.target.value }))
+                                            }
+                                            className={`w-full rounded-xl border px-3.5 py-2.5 text-xs outline-none transition ${formErrors.contact_person_name
+                                                ? 'border-danger bg-danger-light/30 focus:border-danger'
+                                                : 'border-border bg-surface focus:border-primary focus:ring-2 focus:ring-primary/20'
+                                                }`}
+                                        />
+                                        {formErrors.contact_person_name && (
+                                            <p className="mt-1 text-xs text-danger">{formErrors.contact_person_name}</p>
+                                        )}
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-semibold text-text mb-1">
+                                            Contact Phone (Mobile) <span className="text-danger">*</span>
+                                        </label>
+                                        <input
+                                            type="tel"
+                                            maxLength={10}
+                                            value={formData.contact_phone}
+                                            onChange={(e) =>
+                                                setFormData((prev) => ({
+                                                    ...prev,
+                                                    contact_phone: e.target.value.replace(/\D/g, ''),
+                                                }))
+                                            }
+                                            placeholder="9876543210"
+                                            className={`w-full rounded-xl border px-3.5 py-2.5 text-xs outline-none transition ${formErrors.contact_phone
+                                                ? 'border-danger bg-danger-light/30 focus:border-danger'
+                                                : 'border-border bg-surface focus:border-primary focus:ring-2 focus:ring-primary/20'
+                                                }`}
+                                        />
+                                        {formErrors.contact_phone && (
+                                            <p className="mt-1 text-xs text-danger">{formErrors.contact_phone}</p>
+                                        )}
+                                    </div>
+
+                                    <div className="sm:col-span-2">
+                                        <label className="block text-xs font-semibold text-text mb-1">
+                                            Business Email <span className="text-danger">*</span>
+                                        </label>
+                                        <input
+                                            type="email"
+                                            value={formData.business_email}
+                                            onChange={(e) =>
+                                                setFormData((prev) => ({ ...prev, business_email: e.target.value }))
+                                            }
+                                            placeholder="contact@example.com"
+                                            className={`w-full rounded-xl border px-3.5 py-2.5 text-xs outline-none transition ${formErrors.business_email
+                                                ? 'border-danger bg-danger-light/30 focus:border-danger'
+                                                : 'border-border bg-surface focus:border-primary focus:ring-2 focus:ring-primary/20'
+                                                }`}
+                                        />
+                                        {formErrors.business_email && (
+                                            <p className="mt-1 text-xs text-danger">{formErrors.business_email}</p>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Section 3: Registered Address */}
+                            <div className="border-t border-border pt-5">
+                                <h3 className="text-xs font-bold uppercase tracking-wider text-muted mb-3">
+                                    Registered Address
+                                </h3>
+                                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                                    <div className="sm:col-span-2">
+                                        <label className="block text-xs font-semibold text-text mb-1">
+                                            Address Line
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={formData.address}
+                                            onChange={(e) =>
+                                                setFormData((prev) => ({ ...prev, address: e.target.value }))
+                                            }
+                                            placeholder="No. 25, Main Road, Area"
+                                            className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-semibold text-text mb-1">
+                                            City
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={formData.city}
+                                            onChange={(e) =>
+                                                setFormData((prev) => ({ ...prev, city: e.target.value }))
+                                            }
+                                            placeholder="City"
+                                            className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-semibold text-text mb-1">
+                                            State
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={formData.state}
+                                            onChange={(e) =>
+                                                setFormData((prev) => ({ ...prev, state: e.target.value }))
+                                            }
+                                            placeholder="State"
+                                            className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                        />
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-semibold text-text mb-1">
+                                            Postal / PIN Code
+                                        </label>
+                                        <input
+                                            type="text"
+                                            maxLength={6}
+                                            value={formData.postal_code}
+                                            onChange={(e) =>
+                                                setFormData((prev) => ({
+                                                    ...prev,
+                                                    postal_code: e.target.value.replace(/\D/g, ''),
+                                                }))
+                                            }
+                                            placeholder="620018"
+                                            className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Section 4: Read-Only System Details */}
+
+
+                            <footer className="flex justify-end gap-3 border-t border-border pt-5">
+                                <button
+                                    type="button"
+                                    disabled={isSaving}
+                                    onClick={() => setViewEditOwner(null)}
+                                    className="rounded-xl border border-border px-5 py-2.5 text-xs font-semibold text-text transition hover:bg-neutral-light disabled:opacity-40 cursor-pointer"
+                                >
+                                    Close
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isSaving}
+                                    className="inline-flex items-center gap-2 rounded-xl bg-primary px-6 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+                                >
+                                    {isSaving ? (
+                                        <>
+                                            <Loader2 size={15} className="animate-spin" />
+                                            Saving...
+                                        </>
+                                    ) : (
+                                        'Save Changes'
+                                    )}
+                                </button>
+                            </footer>
+                        </form>
                     </section>
                 </div>
             )}
-        </main>
+
+            {/* DELETE CONFIRMATION MODAL */}
+            {deletingOwner && (
+                <div
+                    className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
+                    onMouseDown={(e) => {
+                        if (e.target === e.currentTarget && !isDeleting) {
+                            setDeletingOwner(null)
+                        }
+                    }}
+                >
+                    <section
+                        role="alertdialog"
+                        aria-modal="true"
+                        aria-labelledby="delete-dialog-title"
+                        className="w-full max-w-md overflow-hidden rounded-3xl border border-border bg-surface p-6 shadow-2xl animate-in fade-in zoom-in-95"
+                    >
+                        <div className="flex items-center gap-3.5">
+                            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-danger-light text-danger ring-8 ring-danger/10">
+                                <AlertTriangle size={24} />
+                            </div>
+                            <div>
+                                <h2 id="delete-dialog-title" className="text-base font-bold text-text">
+                                    Delete Owner Profile
+                                </h2>
+                                <p className="text-[11px] text-muted font-mono mt-0.5">
+                                    DELETE /api/v1/owners/{String(deletingOwner.id)}
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="mt-4 rounded-xl border border-border/80 bg-neutral-light/50 p-3.5">
+                            <p className="text-xs text-muted leading-relaxed">
+                                Are you sure you want to permanently delete{' '}
+                                <strong className="text-text font-bold">
+                                    {deletingOwner.business_name || deletingOwner.businessName || deletingOwner.companyName || 'this owner'}
+                                </strong>
+                                ?
+                            </p>
+                            <p className="mt-1.5 text-[11px] text-danger font-medium">
+                                Warning: This action will permanently remove the business profile and cannot be undone.
+                            </p>
+                        </div>
+
+                        <div className="mt-6 flex justify-end gap-3">
+                            <button
+                                type="button"
+                                disabled={isDeleting}
+                                onClick={() => setDeletingOwner(null)}
+                                className="rounded-xl border border-border px-4 py-2.5 text-xs font-semibold text-text transition hover:bg-neutral-light disabled:opacity-40 cursor-pointer"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                disabled={isDeleting}
+                                onClick={handleConfirmDelete}
+                                className="inline-flex items-center gap-2 rounded-xl bg-danger px-5 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-danger/90 active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+                            >
+                                {isDeleting ? (
+                                    <>
+                                        <Loader2 size={15} className="animate-spin" />
+                                        Deleting...
+                                    </>
+                                ) : (
+                                    <>
+                                        <Trash2 size={15} />
+                                        Delete Owner
+                                    </>
+                                )}
+                            </button>
+                        </div>
+                    </section>
+                </div>
+            )}
+        </div>
     )
 }

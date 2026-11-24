@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import {
     ArrowLeft,
     BadgeCheck,
     Briefcase,
+    Building2,
+    Check,
     CheckCircle2,
-    ChevronRight,
     Clock,
     Eye,
+    Loader2,
     MapPin,
     Plus,
+    ShieldCheck,
     User,
     X,
     XCircle,
@@ -18,9 +22,13 @@ import AddTechnicianPage from './AddTechnicianPage'
 import type { DocDraft, TechnicianForm } from './AddTechnicianPage'
 import type { DocumentType, Gender, OwnerSummary, Specialization } from './technicianShared'
 import type { Technician as ApiTechnician } from '../types/Technician.types'
-import { getTechniciansService, toUiTechnician } from '../services/technician.service'
-import { useAuth } from '../context/AuthContext'
-import { initialOwners } from '../utils/owner.shared'
+import {
+    getTechniciansService,
+    getSuperAdminTechniciansService,
+    toUiTechnician,
+    approveTechnicianService,
+    rejectTechnicianService,
+} from '../services/technician.service'
 
 export type { OwnerSummary }
 
@@ -37,21 +45,42 @@ type TechnicianDocument = {
 }
 
 export type Technician = {
-    id: number
-    ownerId: number
+    id: string | number
+    ownerId: string | number
+    ownerName?: string | null
+    ownerEmail?: string | null
+    ownerPhone?: string | null
+    userId?: string
+    employeeCode?: string | null
     username: string
     fullName: string
     phone: string
     email: string | null
+    fatherName?: string | null
+    motherName?: string | null
+    maritalStatus?: string | null
     dateOfBirth?: string | null
     gender?: Gender | string | null
+    address?: string | null
     residentialAddress?: string | null
     city: string | null
     state: string | null
     pincode: string | null
+    postalCode?: string | null
+    employmentType?: string | null
+    joiningDate?: string | null
+    currentSalary?: number | null
+    previousSalary?: number | null
+    expectedSalary?: number | null
+    paymentType?: string | null
+    previousCompanyName?: string | null
+    previousCompanyContactNo?: string | null
+    reasonForExit?: string | null
     // Professional Details
     specializations: Specialization[]
     experienceYears: number | null
+    skills?: unknown[]
+    languages?: Array<{ name: string; proficiency: string }>
     aadhaarNumber?: string | null
     preferredWorkingArea?: string | null
     // Verification & Status
@@ -61,344 +90,23 @@ export type Technician = {
     rejectionReason: string | null
     addressLine: string | null
     isAvailable: boolean
+    availabilityStatus?: string
     lastLatitude: number | null
     lastLongitude: number | null
     lastLocationAt: string | null
     createdAt: string
+    updatedAt?: string
     documents: TechnicianDocument[]
 }
 
 /* ------------------------------------------------------------------ */
-/* Mock data                                                          */
+/* Dynamic Technician Store                                           */
 /* ------------------------------------------------------------------ */
 
-let docSeq = 1
-const doc = (
-    documentType: DocumentType,
-    status: VerificationStatus,
-    documentNumber: string | null = null,
-    remarks: string | null = null,
-): TechnicianDocument => ({
-    id: docSeq++,
-    documentType,
-    documentNumber,
-    status,
-    remarks,
-    uploadedAt: '2026-09-20T10:00:00+05:30',
-    fileUrl: null,
-})
+export const technicians: Technician[] = []
 
-export const technicians: Technician[] = [
-    {
-        id: 101,
-        ownerId: 1,
-        username: 'vignesh.s',
-        fullName: 'Vignesh Selvam',
-        phone: '9786001122',
-        email: 'vignesh.s@mail.com',
-        dateOfBirth: '1995-04-12',
-        gender: 'Male',
-        residentialAddress: '9, Pasumalai Road, Madurai',
-        specializations: ['Installation', 'Repair', 'Maintenance'],
-        experienceYears: 6,
-        aadhaarNumber: '4821 5509 3120',
-        preferredWorkingArea: 'South Madurai, Pasumalai, Thirunagar',
-        isActive: true,
-        verificationStatus: 'approved',
-        verifiedAt: '2026-06-05T11:30:00+05:30',
-        rejectionReason: null,
-        addressLine: '9, Pasumalai Road',
-        city: 'Madurai',
-        state: 'Tamil Nadu',
-        pincode: '625004',
-        isAvailable: true,
-        lastLatitude: 9.9252,
-        lastLongitude: 78.1198,
-        lastLocationAt: '2026-10-12T09:40:00+05:30',
-        createdAt: '2026-06-03T10:00:00+05:30',
-        documents: [
-            doc('id_proof', 'approved', 'XXXX XXXX 4821'),
-            doc('address_proof', 'approved'),
-            doc('driving_license', 'approved', 'TN58 2019 004412'),
-            doc('photo', 'approved'),
-        ],
-    },
-    {
-        id: 102,
-        ownerId: 1,
-        username: 'bala.t',
-        fullName: 'Balamurugan Thangaraj',
-        phone: '9444778899',
-        email: null,
-        dateOfBirth: '1998-11-23',
-        gender: 'Male',
-        residentialAddress: '31, KK Nagar, Madurai',
-        specializations: ['Repair', 'Gas Charging'],
-        experienceYears: 3,
-        aadhaarNumber: '7710 4402 1893',
-        preferredWorkingArea: 'KK Nagar, Anna Nagar, Melur Road',
-        isActive: true,
-        verificationStatus: 'approved',
-        verifiedAt: '2026-06-20T15:10:00+05:30',
-        rejectionReason: null,
-        addressLine: '31, KK Nagar',
-        city: 'Madurai',
-        state: 'Tamil Nadu',
-        pincode: '625020',
-        isAvailable: false,
-        lastLatitude: 9.9387,
-        lastLongitude: 78.1456,
-        lastLocationAt: '2026-10-12T09:12:00+05:30',
-        createdAt: '2026-06-18T12:00:00+05:30',
-        documents: [doc('id_proof', 'approved', 'XXXX XXXX 7710'), doc('photo', 'approved')],
-    },
-    {
-        id: 103,
-        ownerId: 1,
-        username: 'surya.k',
-        fullName: 'Surya Kannan',
-        phone: '9025334455',
-        email: null,
-        dateOfBirth: '2001-08-19',
-        gender: 'Male',
-        residentialAddress: '4, Iyer Bungalow, Madurai',
-        specializations: ['Installation', 'Maintenance'],
-        experienceYears: 1,
-        aadhaarNumber: '3302 9184 7256',
-        preferredWorkingArea: 'North Madurai, Iyer Bungalow, Othakadai',
-        isActive: true,
-        verificationStatus: 'pending',
-        verifiedAt: null,
-        rejectionReason: null,
-        addressLine: '4, Iyer Bungalow',
-        city: 'Madurai',
-        state: 'Tamil Nadu',
-        pincode: '625014',
-        isAvailable: true,
-        lastLatitude: null,
-        lastLongitude: null,
-        lastLocationAt: null,
-        createdAt: '2026-10-10T16:20:00+05:30',
-        documents: [
-            doc('id_proof', 'pending', 'XXXX XXXX 3302'),
-            doc('photo', 'pending'),
-            doc('address_proof', 'pending'),
-        ],
-    },
-    {
-        id: 104,
-        ownerId: 1,
-        username: 'ganesh.r',
-        fullName: 'Ganesh Rajan',
-        phone: '9840556677',
-        email: 'ganesh.r@mail.com',
-        dateOfBirth: '1999-02-10',
-        gender: 'Male',
-        residentialAddress: '66, Sellur, Madurai',
-        specializations: ['Repair', 'Gas Charging', 'AMC'],
-        experienceYears: 2,
-        aadhaarNumber: '9054 2831 6614',
-        preferredWorkingArea: 'Central Madurai, Sellur, Goripalayam',
-        isActive: true,
-        verificationStatus: 'rejected',
-        verifiedAt: '2026-09-28T10:45:00+05:30',
-        rejectionReason: 'Address proof does not match the submitted ID.',
-        addressLine: '66, Sellur',
-        city: 'Madurai',
-        state: 'Tamil Nadu',
-        pincode: '625002',
-        isAvailable: false,
-        lastLatitude: null,
-        lastLongitude: null,
-        lastLocationAt: null,
-        createdAt: '2026-09-25T09:30:00+05:30',
-        documents: [
-            doc('id_proof', 'approved', 'XXXX XXXX 9054'),
-            doc('address_proof', 'rejected', null, 'Name and address differ from ID.'),
-        ],
-    },
-    {
-        id: 105,
-        ownerId: 1,
-        username: 'mani.p',
-        fullName: 'Manikandan Pillai',
-        phone: '9751223344',
-        email: null,
-        dateOfBirth: '1992-06-30',
-        gender: 'Male',
-        residentialAddress: '18, Station Road, Thirumangalam',
-        specializations: ['Installation', 'Repair', 'Maintenance', 'Gas Charging', 'AMC'],
-        experienceYears: 9,
-        aadhaarNumber: '6192 4810 5532',
-        preferredWorkingArea: 'Thirumangalam, Kappalur Industrial Zone',
-        isActive: false,
-        verificationStatus: 'approved',
-        verifiedAt: '2026-04-02T12:00:00+05:30',
-        rejectionReason: null,
-        addressLine: null,
-        city: 'Thirumangalam',
-        state: 'Tamil Nadu',
-        pincode: '625706',
-        isAvailable: false,
-        lastLatitude: 9.8231,
-        lastLongitude: 77.9892,
-        lastLocationAt: '2026-08-14T18:25:00+05:30',
-        createdAt: '2026-03-28T09:00:00+05:30',
-        documents: [
-            doc('id_proof', 'approved'),
-            doc('certificate', 'approved', 'ITI-2012-7781'),
-            doc('photo', 'approved'),
-        ],
-    },
-    {
-        id: 106,
-        ownerId: 2,
-        username: 'ramesh.v',
-        fullName: 'Ramesh Vel',
-        phone: '9944100200',
-        email: null,
-        dateOfBirth: '1993-12-05',
-        gender: 'Male',
-        residentialAddress: '12, Race Course Road, Madurai',
-        specializations: ['Repair', 'Maintenance', 'AMC'],
-        experienceYears: 8,
-        aadhaarNumber: '8392 7104 9912',
-        preferredWorkingArea: 'Race Course, K.Pudur, Tallakulam',
-        isActive: true,
-        verificationStatus: 'approved',
-        verifiedAt: '2026-07-01T10:00:00+05:30',
-        rejectionReason: null,
-        addressLine: '12, Race Course Road',
-        city: 'Madurai',
-        state: 'Tamil Nadu',
-        pincode: '625016',
-        isAvailable: true,
-        lastLatitude: 9.9312,
-        lastLongitude: 78.1105,
-        lastLocationAt: '2026-10-12T08:50:00+05:30',
-        createdAt: '2026-06-25T14:15:00+05:30',
-        documents: [doc('id_proof', 'approved'), doc('driving_license', 'approved'), doc('photo', 'approved')],
-    },
-    {
-        id: 107,
-        ownerId: 2,
-        username: 'anitha.b',
-        fullName: 'Anitha Balu',
-        phone: '9361889900',
-        email: 'anitha.b@sundaramrepairs.com',
-        dateOfBirth: '1997-09-15',
-        gender: 'Female',
-        residentialAddress: '5, Ellis Nagar, Madurai',
-        specializations: ['Repair', 'Maintenance', 'AMC'],
-        experienceYears: 4,
-        aadhaarNumber: '5201 9943 1827',
-        preferredWorkingArea: 'Ellis Nagar, Bypass Road, Periyar',
-        isActive: true,
-        verificationStatus: 'approved',
-        verifiedAt: '2026-07-15T16:00:00+05:30',
-        rejectionReason: null,
-        addressLine: '5, Ellis Nagar',
-        city: 'Madurai',
-        state: 'Tamil Nadu',
-        pincode: '625016',
-        isAvailable: false,
-        lastLatitude: 9.9189,
-        lastLongitude: 78.1092,
-        lastLocationAt: '2026-10-12T09:15:00+05:30',
-        createdAt: '2026-07-10T10:30:00+05:30',
-        documents: [doc('id_proof', 'approved'), doc('photo', 'approved')],
-    },
-    {
-        id: 108,
-        ownerId: 2,
-        username: 'suresh.m',
-        fullName: 'Suresh Mani',
-        phone: '9597445566',
-        email: null,
-        dateOfBirth: '1996-01-22',
-        gender: 'Male',
-        residentialAddress: '24, Villapuram, Madurai',
-        specializations: ['Installation', 'Gas Charging'],
-        experienceYears: 5,
-        aadhaarNumber: '6618 3920 4401',
-        preferredWorkingArea: 'Villapuram, Avaniyapuram, Airport Road',
-        isActive: true,
-        verificationStatus: 'pending',
-        verifiedAt: null,
-        rejectionReason: null,
-        addressLine: '24, Villapuram',
-        city: 'Madurai',
-        state: 'Tamil Nadu',
-        pincode: '625012',
-        isAvailable: true,
-        lastLatitude: null,
-        lastLongitude: null,
-        lastLocationAt: null,
-        createdAt: '2026-10-11T11:00:00+05:30',
-        documents: [doc('id_proof', 'pending'), doc('photo', 'pending')],
-    },
-    {
-        id: 109,
-        ownerId: 3,
-        username: 'hari.n',
-        fullName: 'Hari Narayanan',
-        phone: '9677890123',
-        email: 'hari.n@pandianelectricals.in',
-        dateOfBirth: '2000-07-08',
-        gender: 'Male',
-        residentialAddress: '15, Cantonment, Tiruchirappalli',
-        specializations: ['Installation', 'Repair'],
-        experienceYears: 2,
-        aadhaarNumber: '4409 1823 7792',
-        preferredWorkingArea: 'Cantonment, Thillai Nagar, Central Bus Stand',
-        isActive: true,
-        verificationStatus: 'approved',
-        verifiedAt: '2026-10-10T10:00:00+05:30',
-        rejectionReason: null,
-        addressLine: '15, Cantonment',
-        city: 'Tiruchirappalli',
-        state: 'Tamil Nadu',
-        pincode: '620001',
-        isAvailable: true,
-        lastLatitude: 10.7905,
-        lastLongitude: 78.7047,
-        lastLocationAt: '2026-10-12T07:30:00+05:30',
-        createdAt: '2026-10-09T15:00:00+05:30',
-        documents: [doc('id_proof', 'approved'), doc('driving_license', 'approved'), doc('photo', 'approved')],
-    },
-    {
-        id: 110,
-        ownerId: 5,
-        username: 'dinesh.k',
-        fullName: 'Dinesh Karthik',
-        phone: '9894001100',
-        email: 'dinesh.k@srcooling.com',
-        dateOfBirth: '1994-03-17',
-        gender: 'Male',
-        residentialAddress: '42, Hastampatti, Salem',
-        specializations: ['Installation', 'Repair', 'Gas Charging', 'AMC'],
-        experienceYears: 7,
-        aadhaarNumber: '3901 8824 5519',
-        preferredWorkingArea: 'Fairlands, Hastampatti, Junction',
-        isActive: true,
-        verificationStatus: 'approved',
-        verifiedAt: '2026-03-10T14:00:00+05:30',
-        rejectionReason: null,
-        addressLine: '42, Hastampatti',
-        city: 'Salem',
-        state: 'Tamil Nadu',
-        pincode: '636007',
-        isAvailable: true,
-        lastLatitude: 11.6643,
-        lastLongitude: 78.146,
-        lastLocationAt: '2026-10-12T09:30:00+05:30',
-        createdAt: '2026-03-08T11:00:00+05:30',
-        documents: [doc('id_proof', 'approved'), doc('certificate', 'approved', 'HVAC-2018-091'), doc('photo', 'approved')],
-    },
-]
-
-export const technicianCountFor = (ownerId: number) =>
-    technicians.filter((t) => t.ownerId === ownerId).length
+export const technicianCountFor = (ownerId: number | string, techList: Technician[] = technicians) =>
+    techList.filter((t) => String(t.ownerId) === String(ownerId)).length
 
 type Filter = 'all' | 'approved' | 'pending' | 'rejected'
 type View = 'list' | 'add'
@@ -439,48 +147,116 @@ const specializationColor = (_spec: Specialization) => {
 }
 
 export default function TechnicianList({
-    owner,
-    owners = initialOwners,
+    owner: _owner,
+    owners: _owners,
     onBack,
+    isSuperAdminView,
 }: {
     owner?: OwnerSummary
     owners?: OwnerSummary[]
     onBack?: () => void
-}) {
-    const { user, isOwner } = useAuth()
-    const effectiveOwner: OwnerSummary | undefined =
-        owner ??
-        (isOwner && user?.ownerData
-            ? {
-                id: user.ownerData.id,
-                businessName: user.ownerData.businessName,
-                fullName: user.ownerData.fullName,
-                phone: user.ownerData.phone,
-                city: user.ownerData.city ?? null,
-            }
-            : undefined)
-
+    isSuperAdminView?: boolean
+} = {}) {
+    const location = useLocation()
+    const isSuperAdmin = isSuperAdminView ?? location.pathname.includes('super-admin')
     const [filter, setFilter] = useState<Filter>('all')
-    const [selectedOwnerId, setSelectedOwnerId] = useState<number | 'all'>('all')
     const [view, setView] = useState<View>('list')
     const [notice, setNotice] = useState<string | null>(null)
     const [inspectTech, setInspectTech] = useState<Technician | null>(null)
     const [version, setVersion] = useState(0)
     const [apiTechnicians, setApiTechnicians] = useState<Technician[]>([])
     const [, setLoadingTechnicians] = useState(false)
+    const [actionLoadingId, setActionLoadingId] = useState<string | null>(null)
+    const [rejectModalTech, setRejectModalTech] = useState<Technician | null>(null)
+    const [rejectionReason, setRejectionReason] = useState('')
+    const [isRejecting, setIsRejecting] = useState(false)
+
+    const handleApprove = async (tech: Technician) => {
+        setActionLoadingId(String(tech.id))
+        try {
+            await approveTechnicianService(tech.id)
+            setNotice(`Technician "${tech.fullName}" has been approved successfully.`)
+            setApiTechnicians((prev) =>
+                prev.map((t) =>
+                    t.id === tech.id
+                        ? { ...t, verificationStatus: 'approved', verifiedAt: new Date().toISOString() }
+                        : t
+                )
+            )
+            if (inspectTech && inspectTech.id === tech.id) {
+                setInspectTech((prev) =>
+                    prev
+                        ? { ...prev, verificationStatus: 'approved', verifiedAt: new Date().toISOString() }
+                        : null
+                )
+            }
+            setVersion((v) => v + 1)
+        } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : 'Failed to approve technician'
+            alert(msg)
+        } finally {
+            setActionLoadingId(null)
+        }
+    }
+
+    const handleOpenReject = (tech: Technician) => {
+        setRejectModalTech(tech)
+        setRejectionReason('')
+    }
+
+    const handleConfirmReject = async () => {
+        if (!rejectModalTech) return
+        setIsRejecting(true)
+        try {
+            await rejectTechnicianService(rejectModalTech.id, rejectionReason)
+            setNotice(`Technician "${rejectModalTech.fullName}" has been rejected.`)
+            setApiTechnicians((prev) =>
+                prev.map((t) =>
+                    t.id === rejectModalTech.id
+                        ? {
+                            ...t,
+                            verificationStatus: 'rejected',
+                            rejectionReason: rejectionReason || 'Registration rejected by administrator',
+                        }
+                        : t
+                )
+            )
+            if (inspectTech && inspectTech.id === rejectModalTech.id) {
+                setInspectTech((prev) =>
+                    prev
+                        ? {
+                            ...prev,
+                            verificationStatus: 'rejected',
+                            rejectionReason: rejectionReason || 'Registration rejected by administrator',
+                        }
+                        : null
+                )
+            }
+            setRejectModalTech(null)
+            setRejectionReason('')
+            setVersion((v) => v + 1)
+        } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : 'Failed to reject technician'
+            alert(msg)
+        } finally {
+            setIsRejecting(false)
+        }
+    }
 
     const loadTechnicians = async () => {
         setLoadingTechnicians(true)
         try {
-            const res = await getTechniciansService()
-            if (res.technicians && res.technicians.length > 0) {
-                const mapped = res.technicians.map((t) =>
-                    toUiTechnician(t as unknown as Record<string, unknown>) as Technician,
-                )
-                setApiTechnicians(mapped)
-            }
+            const res = isSuperAdmin
+                ? await getSuperAdminTechniciansService()
+                : await getTechniciansService()
+            const rawList = res.items ?? res.technicians ?? []
+            const mapped = rawList.map((t) =>
+                toUiTechnician(t as unknown as Record<string, unknown>) as Technician,
+            )
+            setApiTechnicians(mapped)
         } catch (err: unknown) {
             console.warn('Could not fetch technicians from API:', err)
+            setApiTechnicians([])
         } finally {
             setLoadingTechnicians(false)
         }
@@ -488,7 +264,7 @@ export default function TechnicianList({
 
     useEffect(() => {
         loadTechnicians()
-    }, [version])
+    }, [version, isSuperAdmin])
 
     useEffect(() => {
         if (!notice) return
@@ -496,41 +272,54 @@ export default function TechnicianList({
         return () => clearTimeout(t)
     }, [notice])
 
-    // Only registered business owners can add technicians; admins cannot.
-    const canAdd = isOwner && (Boolean(effectiveOwner) || (owners?.length ?? 0) > 0)
+    // Allow adding technicians for all authorized users (both owners and platform admins)
+    const canAdd = true
 
     const addTechnician = (f: TechnicianForm, drafts: DocDraft[], createdFromApi?: ApiTechnician) => {
         const now = new Date().toISOString()
-        const nextId = createdFromApi?.id ?? (Math.max(0, ...technicians.map((t) => t.id)) + 1)
+        const nextId = createdFromApi?.id ?? `tech_${Date.now()}`
         const created: Technician = {
             id: nextId,
-            ownerId: Number(f.ownerId),
-            username: f.username,
+            ownerId: createdFromApi?.owner_id ? String(createdFromApi.owner_id) : '',
+            ownerName: createdFromApi?.owner_name || createdFromApi?.ownerName || null,
+            ownerEmail: createdFromApi?.owner_email || createdFromApi?.ownerEmail || null,
+            ownerPhone: createdFromApi?.owner_phone || createdFromApi?.ownerPhone || null,
+            username: f.username || (f.email ? f.email.split('@')[0] : f.fullName.toLowerCase().replace(/\s+/g, '.')),
             fullName: createdFromApi?.full_name ?? f.fullName.trim(),
-            phone: createdFromApi?.mobile_number ?? f.phone,
+            phone: createdFromApi?.mobile_number ?? createdFromApi?.phone ?? f.phone,
             email: f.email || null,
-            dateOfBirth: f.dateOfBirth || null,
+            employeeCode: createdFromApi?.employee_code ?? f.employeeCode ?? null,
+            fatherName: createdFromApi?.father_name ?? f.fatherName ?? null,
+            motherName: createdFromApi?.mother_name ?? f.motherName ?? null,
+            maritalStatus: createdFromApi?.marital_status ?? f.maritalStatus ?? null,
+            dateOfBirth: createdFromApi?.date_of_birth ?? (f.dateOfBirth || null),
             gender: f.gender || null,
-            residentialAddress: f.residentialAddress || f.addressLine || null,
-            specializations: f.specializations.length > 0 ? f.specializations : ['Repair'],
+            address: createdFromApi?.address ?? (f.address || null),
+            residentialAddress: createdFromApi?.address ?? (f.address || null),
+            city: createdFromApi?.city ?? (f.city || null),
+            state: createdFromApi?.state ?? (f.state || null),
+            postalCode: createdFromApi?.postal_code ?? (f.postalCode || null),
+            employmentType: createdFromApi?.employment_type ?? (f.employmentType || null),
+            joiningDate: createdFromApi?.joining_date ?? (f.joiningDate || null),
+            currentSalary: typeof createdFromApi?.current_salary === 'number' ? createdFromApi.current_salary : (Number(f.currentSalary) || null),
+            skills: createdFromApi?.skills ?? f.skills ?? [],
+            specializations: f.specializations?.length ? f.specializations : [],
             experienceYears: f.experienceYears === '' ? null : Number(f.experienceYears),
-            aadhaarNumber: f.aadhaarNumber || null,
-            preferredWorkingArea: f.preferredWorkingArea || null,
-            isActive: f.isActive,
-            verificationStatus: 'pending',
-            verifiedAt: null,
+            languages: createdFromApi?.languages ?? f.languages ?? [],
+            isActive: f.isActive ?? true,
+            isAvailable: f.isAvailable ?? true,
+            availabilityStatus: createdFromApi?.availability_status ?? f.availabilityStatus ?? 'available',
+            verificationStatus: 'approved',
+            verifiedAt: now,
             rejectionReason: null,
-            addressLine: f.residentialAddress || f.addressLine || null,
-            city: f.city || null,
-            state: f.state || null,
-            pincode: f.pincode || null,
-            isAvailable: f.isAvailable,
+            addressLine: f.address || null,
+            pincode: f.postalCode || null,
             lastLatitude: null,
             lastLongitude: null,
             lastLocationAt: null,
             createdAt: now,
-            documents: drafts.map((d) => ({
-                id: docSeq++,
+            documents: (drafts ?? []).map((d, idx) => ({
+                id: idx + 1,
                 documentType: d.documentType,
                 documentNumber: d.documentNumber.trim() || null,
                 status: 'pending' as const,
@@ -539,39 +328,24 @@ export default function TechnicianList({
                 fileUrl: d.file ? URL.createObjectURL(d.file) : null,
             })),
         }
+        setApiTechnicians((prev) => [created, ...prev])
         technicians.unshift(created)
         setVersion((v) => v + 1)
         setView('list')
         setFilter('all')
         setNotice(
-            `${created.fullName} was added successfully with specializations: ${created.specializations.join(', ')}.`,
+            `${created.fullName} was added successfully with employee code: ${created.employeeCode || 'TECH'}.`,
         )
     }
 
-    const showOwnerColumn = !effectiveOwner
-    const ownerById = useMemo(() => new Map((owners ?? []).map((o) => [o.id, o])), [owners])
-    const ownerLabel = (id: number) => ownerById.get(id)?.businessName ?? `Owner #${id}`
-
-    // Merge API technicians with any local newly-created technicians
+    // Live technicians from backend API and newly added technicians in session
     const allTechs = useMemo(() => {
-        if (apiTechnicians.length > 0) {
-            const apiIds = new Set(apiTechnicians.map((t) => t.id))
-            const localOnly = technicians.filter((t) => !apiIds.has(t.id))
-            return [...apiTechnicians, ...localOnly]
-        }
-        return technicians
-    }, [apiTechnicians, version])
+        return apiTechnicians
+    }, [apiTechnicians])
 
-    // Filter by effectiveOwner or selectedOwnerId
     const list = useMemo(() => {
-        if (effectiveOwner) {
-            return allTechs.filter((t) => t.ownerId === effectiveOwner.id || t.ownerId === 0)
-        }
-        if (selectedOwnerId !== 'all') {
-            return allTechs.filter((t) => t.ownerId === selectedOwnerId)
-        }
         return allTechs
-    }, [allTechs, effectiveOwner, selectedOwnerId])
+    }, [allTechs])
 
     const counts = useMemo(
         () => ({
@@ -601,18 +375,22 @@ export default function TechnicianList({
             {
                 id: 'technician',
                 header: 'Technician',
-                accessorFn: (t) => `${t.fullName} ${t.username} ${t.phone}`,
+                accessorFn: (t) => `${t.fullName} ${t.username} ${t.phone} ${t.employeeCode ?? ''}`,
                 enableSorting: true,
                 enableFiltering: true,
                 filterType: 'text',
                 filterFn: (t, val) =>
                     t.fullName.toLowerCase().includes(val.toLowerCase()) ||
                     t.username.toLowerCase().includes(val.toLowerCase()) ||
-                    t.phone.includes(val),
+                    t.phone.includes(val) ||
+                    Boolean(t.employeeCode?.toLowerCase().includes(val.toLowerCase())),
                 cell: ({ row }) => (
                     <div className="flex items-center gap-2.5">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-light text-xs font-bold text-primary ring-1 ring-primary/20">
+                            {row.fullName.slice(0, 2).toUpperCase()}
+                        </div>
                         <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
                                 <button
                                     type="button"
                                     onClick={(e) => {
@@ -624,6 +402,11 @@ export default function TechnicianList({
                                 >
                                     {row.fullName}
                                 </button>
+                                {row.employeeCode && (
+                                    <span className="rounded bg-neutral-light px-1.5 py-0.2 text-[10px] font-mono font-bold text-muted">
+                                        {row.employeeCode}
+                                    </span>
+                                )}
                                 <NameStatusIcon status={row.verificationStatus} verifiedAt={row.verifiedAt} />
                                 {!row.isActive && (
                                     <span className="rounded bg-neutral-light px-1.5 py-0.5 text-[10px] font-semibold text-muted">
@@ -634,7 +417,42 @@ export default function TechnicianList({
                             <p className="truncate text-[11px] tabular-nums text-muted">
                                 @{row.username} · +91 {row.phone}
                             </p>
+                            {row.ownerName && (
+                                <p className="mt-1 flex items-center gap-1 truncate text-[11px] text-muted" title={`Owner: ${row.ownerName}`}>
+                                    <Building2 size={11} className="text-primary shrink-0" />
+                                    <span>Owner: <strong className="font-semibold text-text">{row.ownerName}</strong></span>
+                                </p>
+                            )}
                         </div>
+                    </div>
+                ),
+            },
+            {
+                id: 'owner',
+                header: 'Owner',
+                accessorFn: (t) => `${t.ownerName ?? ''} ${t.ownerEmail ?? ''} ${t.ownerPhone ?? ''}`,
+                enableSorting: true,
+                enableFiltering: true,
+                filterType: 'text' as const,
+                filterFn: (t, val) => {
+                    const s = `${t.ownerName ?? ''} ${t.ownerEmail ?? ''} ${t.ownerPhone ?? ''}`.toLowerCase()
+                    return s.includes(val.toLowerCase())
+                },
+                cell: ({ row }) => (
+                    <div className="max-w-[190px]">
+                        <div className="flex items-center gap-1.5">
+                            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary-light text-primary ring-1 ring-primary/20">
+                                <Building2 size={12} />
+                            </div>
+                            <span className="truncate text-xs font-bold text-text" title={row.ownerName || '—'}>
+                                {row.ownerName || '—'}
+                            </span>
+                        </div>
+                        {(row.ownerPhone || row.ownerEmail) && (
+                            <p className="mt-0.5 truncate text-[10px] text-muted font-medium" title={[row.ownerPhone ? `+91 ${row.ownerPhone}` : null, row.ownerEmail].filter(Boolean).join(' · ')}>
+                                {[row.ownerPhone ? `+91 ${row.ownerPhone}` : null, row.ownerEmail].filter(Boolean).join(' · ')}
+                            </p>
+                        )}
                     </div>
                 ),
             },
@@ -666,38 +484,6 @@ export default function TechnicianList({
                     </div>
                 ),
             },
-            ...(showOwnerColumn
-                ? [
-                    {
-                        id: 'owner',
-                        header: 'Owner',
-                        accessorFn: (t: Technician) => ownerLabel(t.ownerId),
-                        enableSorting: true,
-                        enableFiltering: true,
-                        filterType: 'select' as const,
-                        filterOptions: (owners ?? []).map((o) => ({
-                            label: o.businessName,
-                            value: o.businessName,
-                        })),
-                        cell: ({ row }: { row: Technician }) => {
-                            const label = ownerLabel(row.ownerId)
-                            return (
-                                <button
-                                    type="button"
-                                    onClick={(e) => {
-                                        e.stopPropagation()
-                                        setSelectedOwnerId(row.ownerId)
-                                    }}
-                                    className="text-left text-xs font-semibold text-text underline-offset-2 hover:text-primary hover:underline"
-                                    title={`Filter to ${label}`}
-                                >
-                                    {label}
-                                </button>
-                            )
-                        },
-                    },
-                ]
-                : []),
             {
                 id: 'experience',
                 header: 'Experience',
@@ -720,33 +506,40 @@ export default function TechnicianList({
                     return exp.toLowerCase().includes(val.toLowerCase())
                 },
                 cell: ({ row }) => (
-                    <span className="text-xs tabular-nums text-text font-semibold">
-                        {row.experienceYears === null
-                            ? <span className="text-muted">Not provided</span>
-                            : row.experienceYears === 0
-                                ? 'Fresher'
-                                : `${row.experienceYears} yr${row.experienceYears > 1 ? 's' : ''}`}
-                    </span>
+                    <div>
+                        <span className="text-xs tabular-nums text-text font-semibold">
+                            {row.experienceYears === null
+                                ? <span className="text-muted">Not provided</span>
+                                : row.experienceYears === 0
+                                    ? 'Fresher'
+                                    : `${row.experienceYears} yr${row.experienceYears > 1 ? 's' : ''}`}
+                        </span>
+                        {row.employmentType && (
+                            <p className="text-[10px] text-muted capitalize">
+                                {row.employmentType}
+                            </p>
+                        )}
+                    </div>
                 ),
             },
             {
                 id: 'location',
                 header: 'City & Working Area',
-                accessorFn: (t) => `${t.city ?? ''} ${t.preferredWorkingArea ?? ''}`,
+                accessorFn: (t) => `${t.city ?? ''} ${t.preferredWorkingArea ?? ''} ${t.state ?? ''}`,
                 enableSorting: true,
                 enableFiltering: true,
                 filterType: 'text',
                 filterFn: (t, val) =>
-                    [t.city, t.preferredWorkingArea].filter(Boolean).join(' ').toLowerCase().includes(val.toLowerCase()),
+                    [t.city, t.preferredWorkingArea, t.state].filter(Boolean).join(' ').toLowerCase().includes(val.toLowerCase()),
                 cell: ({ row }) => (
                     <div className="max-w-[200px]">
                         <p className="flex items-center gap-1 text-xs font-semibold text-text">
                             <MapPin size={12} className="text-muted shrink-0" />
-                            <span>{row.city || '—'}</span>
+                            <span>{[row.city, row.state].filter(Boolean).join(', ') || '—'}</span>
                         </p>
-                        {row.preferredWorkingArea && (
-                            <p className="truncate text-[11px] text-muted" title={row.preferredWorkingArea}>
-                                Area: {row.preferredWorkingArea}
+                        {(row.preferredWorkingArea || row.residentialAddress) && (
+                            <p className="truncate text-[11px] text-muted" title={row.preferredWorkingArea || row.residentialAddress || ''}>
+                                {row.preferredWorkingArea || row.residentialAddress}
                             </p>
                         )}
                     </div>
@@ -756,7 +549,7 @@ export default function TechnicianList({
                 id: 'availability',
                 header: 'Availability',
                 accessorFn: (t) =>
-                    !t.isActive || t.verificationStatus !== 'approved'
+                    !t.isActive
                         ? 'Inactive'
                         : t.isAvailable
                             ? 'Available'
@@ -770,8 +563,8 @@ export default function TechnicianList({
                     { label: 'Inactive', value: 'Inactive' },
                 ],
                 cell: ({ row }) => {
-                    if (row.verificationStatus !== 'approved' || !row.isActive) {
-                        return <span className="text-xs text-muted">—</span>
+                    if (!row.isActive) {
+                        return <span className="text-xs text-muted">Inactive</span>
                     }
                     return row.isAvailable ? (
                         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-text">
@@ -786,65 +579,73 @@ export default function TechnicianList({
                     )
                 },
             },
-            // {
-            //     id: 'verificationStatus',
-            //     header: 'Verification',
-            //     accessorFn: (t) => t.verificationStatus,
-            //     enableSorting: true,
-            //     enableFiltering: true,
-            //     filterType: 'select',
-            //     filterOptions: [
-            //         { label: 'Approved', value: 'approved' },
-            //         { label: 'Pending', value: 'pending' },
-            //         { label: 'Rejected', value: 'rejected' },
-            //     ],
-            //     cell: ({ row }) => (
-            //         <span
-            //             className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ${
-            //                 row.verificationStatus === 'approved'
-            //                     ? 'bg-primary-light text-primary ring-primary/20'
-            //                     : row.verificationStatus === 'pending'
-            //                     ? 'bg-amber-500/10 text-amber-600 ring-amber-500/20'
-            //                     : 'bg-red-500/10 text-red-600 ring-red-500/20'
-            //             }`}
-            //         >
-            //             {row.verificationStatus === 'approved' && <BadgeCheck size={11} strokeWidth={2.4} />}
-            //             {row.verificationStatus === 'pending' && <Clock size={11} strokeWidth={2.4} />}
-            //             {row.verificationStatus === 'rejected' && <XCircle size={11} strokeWidth={2.4} />}
-            //             <span className="capitalize">{row.verificationStatus}</span>
-            //         </span>
-            //     ),
-            // },
             {
                 id: 'actions',
-                header: 'Profile',
+                header: 'Actions',
                 align: 'center',
-                cell: ({ row }) => (
-                    <button
-                        type="button"
-                        onClick={(e) => {
-                            e.stopPropagation()
-                            setInspectTech(row)
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-text shadow-2xs transition hover:bg-primary-light hover:text-primary hover:ring-1 hover:ring-primary/30"
-                        title="View Technician Profile"
-                    >
-                        <Eye size={12} />
-                        <span>View</span>
-                    </button>
-                ),
+                cell: ({ row }) => {
+                    const isLoading = actionLoadingId === String(row.id)
+                    const isPending = row.verificationStatus === 'pending'
+
+                    return (
+                        <div className="inline-flex items-center justify-center gap-1.5">
+                            {isPending && (
+                                <>
+                                    <button
+                                        type="button"
+                                        disabled={isLoading}
+                                        onClick={(e) => {
+                                            e.stopPropagation()
+                                            void handleApprove(row)
+                                        }}
+                                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 hover:text-emerald-700 transition cursor-pointer disabled:opacity-50"
+                                        title="Approve Technician"
+                                    >
+                                        {isLoading ? (
+                                            <Loader2 size={12} className="animate-spin text-emerald-600" />
+                                        ) : (
+                                            <Check size={13} strokeWidth={2.5} />
+                                        )}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={isLoading}
+                                        onClick={(e) => {
+                                            e.stopPropagation()
+                                            handleOpenReject(row)
+                                        }}
+                                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 hover:text-rose-700 transition cursor-pointer disabled:opacity-50"
+                                        title="Reject Technician"
+                                    >
+                                        <X size={13} strokeWidth={2.5} />
+                                    </button>
+                                </>
+                            )}
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.stopPropagation()
+                                    setInspectTech(row)
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 text-xs font-semibold text-text shadow-2xs transition hover:bg-primary-light hover:text-primary hover:ring-1 hover:ring-primary/30"
+                                title="View Technician Profile"
+                            >
+                                <Eye size={12} />
+                                <span>View</span>
+                            </button>
+                        </div>
+                    )
+                },
             },
         ]
 
         return cols
-    }, [showOwnerColumn, owners])
+    }, [isSuperAdmin, actionLoadingId])
 
     if (view === 'add') {
         return (
             <AddTechnicianPage
-                owner={effectiveOwner}
-                owners={owners ?? []}
-                existingUsernames={technicians.map((t) => t.username)}
+                existingUsernames={allTechs.map((t) => t.username)}
                 onCancel={() => setView('list')}
                 onSave={addTechnician}
             />
@@ -855,7 +656,7 @@ export default function TechnicianList({
         <div className="w-full space-y-4 sm:space-y-5">
             {/* Breadcrumb + Header */}
             <div>
-                {effectiveOwner && onBack && (
+                {onBack && (
                     <nav className="mb-2 flex items-center gap-1.5 text-xs text-muted" aria-label="Breadcrumb">
                         <button
                             type="button"
@@ -863,10 +664,8 @@ export default function TechnicianList({
                             className="inline-flex items-center gap-1 rounded-md font-semibold text-muted transition hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
                         >
                             <ArrowLeft size={13} />
-                            Owners
+                            Back
                         </button>
-                        <ChevronRight size={12} />
-                        <span className="font-semibold text-text">{effectiveOwner.businessName}</span>
                     </nav>
                 )}
 
@@ -876,12 +675,20 @@ export default function TechnicianList({
                             <Wrench size={20} strokeWidth={2.4} />
                         </div> */}
                         <div>
-                            <h1 className="text-xl font-extrabold tracking-tight text-text sm:text-2xl">
-                                Field Technicians
-                            </h1>
+                            <div className="flex items-center gap-2">
+                                <h1 className="text-xl font-extrabold tracking-tight text-text sm:text-2xl">
+                                    {isSuperAdmin ? 'Technicians (Super Admin)' : 'Field Technicians'}
+                                </h1>
+                                {isSuperAdmin && (
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-bold text-primary ring-1 ring-primary/20">
+                                        <ShieldCheck size={12} />
+                                        Super Admin Directory
+                                    </span>
+                                )}
+                            </div>
                             <p className="text-xs text-muted">
-                                {effectiveOwner
-                                    ? `Field workforce managed by ${effectiveOwner.businessName}.`
+                                {isSuperAdmin
+                                    ? 'System-wide directory of all field technicians across all owners and organizations.'
                                     : 'Registered field service technicians, trade specializations, and availability.'}
                             </p>
                         </div>
@@ -897,21 +704,6 @@ export default function TechnicianList({
                         </button>
                     )}
                 </div>
-
-                {showOwnerColumn && selectedOwnerId !== 'all' && (
-                    <div className="mt-3 flex items-center justify-between rounded-xl border border-primary/25 bg-primary-light/30 px-3.5 py-2 text-xs">
-                        <span className="text-text">
-                            Showing technicians for <strong className="font-bold text-primary">{ownerLabel(selectedOwnerId)}</strong> ({list.length} technician{list.length === 1 ? '' : 's'})
-                        </span>
-                        <button
-                            type="button"
-                            onClick={() => setSelectedOwnerId('all')}
-                            className="font-bold text-primary underline-offset-2 hover:underline"
-                        >
-                            Show all owners
-                        </button>
-                    </div>
-                )}
             </div>
 
             {notice && (
@@ -954,37 +746,19 @@ export default function TechnicianList({
                                 </button>
                             ))}
                         </div>
-
-                        {showOwnerColumn && (
-                            <select
-                                value={selectedOwnerId}
-                                onChange={(e) =>
-                                    setSelectedOwnerId(
-                                        e.target.value === 'all' ? 'all' : Number(e.target.value),
-                                    )
-                                }
-                                aria-label="Filter by owner business"
-                                className="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-text outline-none transition focus:border-primary focus:ring-1 focus:ring-primary/20"
-                            >
-                                <option value="all">All businesses ({allTechs.length} techs)</option>
-                                {owners.map((o) => (
-                                    <option key={o.id} value={o.id}>
-                                        {o.businessName} ({technicianCountFor(o.id)})
-                                    </option>
-                                ))}
-                            </select>
-                        )}
                     </div>
                 }
                 emptyMessage={
                     list.length === 0
-                        ? 'No technicians yet'
+                        ? isSuperAdmin
+                            ? 'No technicians found in super admin directory'
+                            : 'No technicians yet'
                         : 'No technicians match your search or filters'
                 }
                 emptySubMessage={
                     list.length === 0
-                        ? effectiveOwner
-                            ? `${effectiveOwner.businessName} has not onboarded any technicians.`
+                        ? isSuperAdmin
+                            ? 'No technicians have been registered across any owners yet.'
                             : 'No technicians have been onboarded yet.'
                         : 'Try clearing your search or switching the verification tab.'
                 }
@@ -1014,14 +788,63 @@ export default function TechnicianList({
                                     </p>
                                 </div>
                             </div>
-                            <button
-                                type="button"
-                                onClick={() => setInspectTech(null)}
-                                className="rounded-lg border border-border p-1.5 text-muted hover:bg-neutral-light hover:text-text"
-                            >
-                                <X size={18} />
-                            </button>
+                            <div className="flex items-center gap-2">
+                                {inspectTech.verificationStatus === 'pending' && (
+                                    <>
+                                        <button
+                                            type="button"
+                                            disabled={actionLoadingId === String(inspectTech.id)}
+                                            onClick={() => void handleApprove(inspectTech)}
+                                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition cursor-pointer disabled:opacity-50"
+                                        >
+                                            {actionLoadingId === String(inspectTech.id) ? (
+                                                <Loader2 size={13} className="animate-spin" />
+                                            ) : (
+                                                <Check size={13} strokeWidth={2.5} />
+                                            )}
+                                            Approve
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={actionLoadingId === String(inspectTech.id)}
+                                            onClick={() => handleOpenReject(inspectTech)}
+                                            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-rose-700 transition cursor-pointer disabled:opacity-50"
+                                        >
+                                            <X size={13} strokeWidth={2.5} />
+                                            Reject
+                                        </button>
+                                    </>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => setInspectTech(null)}
+                                    className="rounded-lg border border-border p-1.5 text-muted hover:bg-neutral-light hover:text-text ml-2"
+                                >
+                                    <X size={18} />
+                                </button>
+                            </div>
                         </div>
+
+                        {inspectTech.verificationStatus === 'pending' && (
+                            <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs flex items-center justify-between gap-3">
+                                <div className="flex items-center gap-2">
+                                    <Clock size={16} className="text-amber-600 shrink-0" />
+                                    <div>
+                                        <p className="font-bold text-amber-900">Verification Pending Review</p>
+                                        <p className="text-amber-700 text-[11px]">This technician's registration is pending administrator review and approval.</p>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {inspectTech.verificationStatus === 'rejected' && (
+                            <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs">
+                                <p className="font-bold text-rose-900">Registration Rejected</p>
+                                {inspectTech.rejectionReason && (
+                                    <p className="text-rose-700 mt-0.5">{inspectTech.rejectionReason}</p>
+                                )}
+                            </div>
+                        )}
 
                         <div className="mt-5 space-y-5">
                             {/* Personal Details */}
@@ -1056,19 +879,132 @@ export default function TechnicianList({
                                         </p>
                                     </div>
 
+                                    {inspectTech.fatherName && (
+                                        <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
+                                            <span className="text-[11px] font-bold uppercase text-muted">Father's Name</span>
+                                            <p className="mt-0.5 font-semibold text-text">{inspectTech.fatherName}</p>
+                                        </div>
+                                    )}
+
+                                    {inspectTech.motherName && (
+                                        <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
+                                            <span className="text-[11px] font-bold uppercase text-muted">Mother's Name</span>
+                                            <p className="mt-0.5 font-semibold text-text">{inspectTech.motherName}</p>
+                                        </div>
+                                    )}
+
+                                    {inspectTech.maritalStatus && (
+                                        <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
+                                            <span className="text-[11px] font-bold uppercase text-muted">Marital Status</span>
+                                            <p className="mt-0.5 font-semibold text-text capitalize">{inspectTech.maritalStatus}</p>
+                                        </div>
+                                    )}
+
                                     <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3 sm:col-span-2">
-                                        <span className="text-[11px] font-bold uppercase text-muted">Residential Address</span>
+                                        <span className="text-[11px] font-bold uppercase text-muted">Address & Location</span>
                                         <p className="mt-0.5 text-xs font-semibold text-text">
-                                            {inspectTech.residentialAddress || inspectTech.addressLine || '—'}, {inspectTech.city}
+                                            {[inspectTech.residentialAddress || inspectTech.addressLine, inspectTech.city, inspectTech.state, inspectTech.pincode || inspectTech.postalCode].filter(Boolean).join(', ') || '—'}
                                         </p>
                                     </div>
+
+                                    {(inspectTech.ownerName || inspectTech.ownerId) && (
+                                        <div className="rounded-xl border border-primary/25 bg-primary-light/25 p-3.5 sm:col-span-2">
+                                            <span className="text-[11px] font-bold uppercase text-primary flex items-center gap-1.5">
+                                                <Building2 size={13} /> Associated Owner
+                                            </span>
+                                            <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                                                <p className="text-xs font-bold text-text">
+                                                    {inspectTech.ownerName || `Owner #${inspectTech.ownerId}`}
+                                                    {inspectTech.ownerId && (
+                                                        <span className="ml-2 font-mono text-[10px] font-normal text-muted">
+                                                            (ID: {inspectTech.ownerId})
+                                                        </span>
+                                                    )}
+                                                </p>
+                                                {(inspectTech.ownerPhone || inspectTech.ownerEmail) && (
+                                                    <p className="text-xs text-muted font-medium">
+                                                        {[inspectTech.ownerPhone ? `+91 ${inspectTech.ownerPhone}` : null, inspectTech.ownerEmail].filter(Boolean).join(' · ')}
+                                                    </p>
+                                                )}
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
                             </div>
 
-                            {/* Professional Details */}
+                            {/* Employment & Work Details */}
                             <div>
                                 <h4 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-muted flex items-center gap-1.5">
-                                    <Briefcase size={14} className="text-primary" /> Professional Details
+                                    <Briefcase size={14} className="text-primary" /> Employment & Experience
+                                </h4>
+                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                    {inspectTech.employeeCode && (
+                                        <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
+                                            <span className="text-[11px] font-bold uppercase text-muted">Employee Code</span>
+                                            <p className="mt-0.5 font-mono font-bold text-primary">{inspectTech.employeeCode}</p>
+                                        </div>
+                                    )}
+
+                                    <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
+                                        <span className="text-[11px] font-bold uppercase text-muted">Employment Type</span>
+                                        <p className="mt-0.5 font-semibold text-text capitalize">
+                                            {inspectTech.employmentType || 'Permanent'}
+                                        </p>
+                                    </div>
+
+                                    {inspectTech.joiningDate && (
+                                        <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
+                                            <span className="text-[11px] font-bold uppercase text-muted">Joining Date</span>
+                                            <p className="mt-0.5 font-semibold text-text">{inspectTech.joiningDate}</p>
+                                        </div>
+                                    )}
+
+                                    {typeof inspectTech.currentSalary === 'number' && (
+                                        <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
+                                            <span className="text-[11px] font-bold uppercase text-muted">Current Salary</span>
+                                            <p className="mt-0.5 font-bold text-text">
+                                                ₹{inspectTech.currentSalary.toLocaleString('en-IN')}{inspectTech.paymentType ? ` / ${inspectTech.paymentType}` : ''}
+                                            </p>
+                                        </div>
+                                    )}
+
+                                    <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
+                                        <span className="text-[11px] font-bold uppercase text-muted">Years of Experience</span>
+                                        <p className="mt-0.5 font-bold text-text">
+                                            {inspectTech.experienceYears === null
+                                                ? 'Not provided'
+                                                : inspectTech.experienceYears === 0
+                                                    ? 'Fresher'
+                                                    : `${inspectTech.experienceYears} Years`}
+                                        </p>
+                                    </div>
+
+                                    {inspectTech.previousCompanyName && (
+                                        <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
+                                            <span className="text-[11px] font-bold uppercase text-muted">Previous Company</span>
+                                            <p className="mt-0.5 font-semibold text-text">{inspectTech.previousCompanyName}</p>
+                                        </div>
+                                    )}
+
+                                    {inspectTech.languages && inspectTech.languages.length > 0 && (
+                                        <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3 sm:col-span-2">
+                                            <span className="text-[11px] font-bold uppercase text-muted">Languages Known</span>
+                                            <div className="mt-1 flex flex-wrap gap-1.5">
+                                                {inspectTech.languages.map((l) => (
+                                                    <span key={l.name} className="inline-flex rounded-md bg-neutral-light px-2 py-0.5 text-xs font-semibold text-text">
+                                                        {l.name} <span className="text-muted font-normal ml-1">({l.proficiency})</span>
+                                                    </span>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+
+                            {/* Skills & Specialization */}
+                            <div>
+                                <h4 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-muted flex items-center gap-1.5">
+                                    <BadgeCheck size={14} className="text-primary" /> Skills & Specializations
                                 </h4>
 
                                 <div className="space-y-3">
@@ -1088,30 +1024,10 @@ export default function TechnicianList({
                                         </div>
                                     </div>
 
-                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                                        <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
-                                            <span className="text-[11px] font-bold uppercase text-muted">Years of Experience</span>
-                                            <p className="mt-0.5 font-bold text-text">
-                                                {inspectTech.experienceYears === null
-                                                    ? 'Not provided'
-                                                    : inspectTech.experienceYears === 0
-                                                        ? 'Fresher'
-                                                        : `${inspectTech.experienceYears} Years`}
-                                            </p>
-                                        </div>
-
-                                        <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
-                                            <span className="text-[11px] font-bold uppercase text-muted">Aadhaar Number</span>
-                                            <p className="mt-0.5 font-mono font-bold text-text">
-                                                {inspectTech.aadhaarNumber || '—'}
-                                            </p>
-                                        </div>
-                                    </div>
-
                                     <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
                                         <span className="text-[11px] font-bold uppercase text-muted">Preferred Working Area</span>
                                         <p className="mt-0.5 text-xs font-semibold text-text">
-                                            {inspectTech.preferredWorkingArea || `${inspectTech.city} municipal coverage`}
+                                            {inspectTech.preferredWorkingArea || `${inspectTech.city ?? 'Municipal'} coverage`}
                                         </p>
                                     </div>
                                 </div>
@@ -1128,6 +1044,86 @@ export default function TechnicianList({
                             </button>
                         </div>
                     </div>
+                </div>
+            )}
+
+            {/* Reject Technician Confirmation Modal */}
+            {rejectModalTech && (
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs"
+                    onMouseDown={(e) => {
+                        if (e.target === e.currentTarget && !isRejecting) {
+                            setRejectModalTech(null)
+                        }
+                    }}
+                >
+                    <section
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="reject-tech-title"
+                        className="w-full max-w-md overflow-hidden rounded-2xl bg-surface p-6 shadow-2xl border border-border animate-in fade-in zoom-in-95"
+                    >
+                        <div className="flex items-center gap-3">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-danger-light text-danger">
+                                <XCircle size={20} />
+                            </div>
+                            <div>
+                                <h2 id="reject-tech-title" className="text-base font-bold text-text">
+                                    Reject Technician Registration
+                                </h2>
+                                <p className="text-xs text-muted truncate max-w-[280px]">
+                                    {rejectModalTech.fullName} • @{rejectModalTech.username}
+                                </p>
+                            </div>
+                        </div>
+
+                        <p className="mt-4 text-xs text-text leading-relaxed">
+                            Please specify the reason for rejecting this technician's registration. The technician's verification status will be updated to rejected.
+                        </p>
+
+                        <div className="mt-3">
+                            <label htmlFor="techRejectionReason" className="block text-xs font-semibold text-text mb-1.5">
+                                Rejection Reason
+                            </label>
+                            <textarea
+                                id="techRejectionReason"
+                                rows={3}
+                                value={rejectionReason}
+                                onChange={(e) => setRejectionReason(e.target.value)}
+                                placeholder="e.g. Incomplete address verification or invalid certification details..."
+                                className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text placeholder:text-muted outline-none focus:border-danger focus:ring-2 focus:ring-danger/20"
+                            />
+                        </div>
+
+                        <div className="mt-5 flex items-center justify-end gap-2.5">
+                            <button
+                                type="button"
+                                disabled={isRejecting}
+                                onClick={() => setRejectModalTech(null)}
+                                className="rounded-xl border border-border px-4 py-2 text-xs font-semibold text-text hover:bg-neutral-light transition cursor-pointer disabled:opacity-50"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                disabled={isRejecting}
+                                onClick={handleConfirmReject}
+                                className="inline-flex items-center gap-1.5 rounded-xl bg-danger px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-danger-hover transition cursor-pointer disabled:opacity-50"
+                            >
+                                {isRejecting ? (
+                                    <>
+                                        <Loader2 size={13} className="animate-spin" />
+                                        Rejecting...
+                                    </>
+                                ) : (
+                                    <>
+                                        <XCircle size={14} />
+                                        Confirm Rejection
+                                    </>
+                                )}
+                            </button>
+                        </div>
+                    </section>
                 </div>
             )}
         </div>

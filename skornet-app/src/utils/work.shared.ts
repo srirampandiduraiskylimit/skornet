@@ -51,6 +51,7 @@ export const WORK_TYPES: {
     ]
 
 export const WORK_PRIORITIES: WorkPriority[] = [
+    'Low',
     'Normal',
     'High',
     'Urgent',
@@ -66,6 +67,7 @@ const WORK_TYPE_MAP: Record<WorkType, ApiWorkType> = {
 }
 
 const PRIORITY_MAP: Record<WorkPriority, ApiWorkPriority> = {
+    Low: 'low',
     Normal: 'normal',
     High: 'high',
     Urgent: 'urgent',

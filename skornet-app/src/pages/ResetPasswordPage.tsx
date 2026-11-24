@@ -10,6 +10,7 @@ import {
     KeyRound,
     Loader2,
     Lock,
+    LogOut,
 } from 'lucide-react'
 
 import loginHero from '../assets/login.png'
@@ -20,8 +21,9 @@ import { useAuth } from '../context/AuthContext'
 export default function ResetPasswordPage() {
     const navigate = useNavigate()
     const [searchParams] = useSearchParams()
-    const { token: sessionToken } = useAuth()
+    const { token: sessionToken, user, resetPassword, logout } = useAuth()
 
+    const isLoggedIn = Boolean(user && sessionToken)
     const urlToken = searchParams.get('token') || ''
     const [token, setToken] = useState(urlToken || sessionToken || '')
     const [oldPassword, setOldPassword] = useState('')
@@ -68,24 +70,43 @@ export default function ResetPasswordPage() {
 
         try {
             setLoading(true)
-            const response = await resetPasswordService({
-                old_password: oldPassword,
-                new_password: newPassword,
-                token: token.trim() || undefined,
-            })
 
-            setSuccessMessage(
-                response.message || 'Password has been reset successfully. You can now sign in with your new password.',
-            )
+            let message = 'Password changed successfully. Please log in again.'
 
+            if (isLoggedIn) {
+                const response = await resetPassword({
+                    current_password: oldPassword,
+                    new_password: newPassword,
+                }, token.trim() || undefined)
+                if (response?.message) {
+                    message = response.message
+                }
+            } else {
+                const response = await resetPasswordService({
+                    current_password: oldPassword,
+                    new_password: newPassword,
+                    token: token.trim() || undefined,
+                })
+                if (response?.message) {
+                    message = response.message
+                }
+            }
+
+            setSuccessMessage(message)
+
+            // After showing the message, clear session and redirect to login
             setTimeout(() => {
-                navigate('/login', { replace: true })
-            }, 2500)
+                logout()
+                navigate('/login', {
+                    replace: true,
+                    state: { successNotice: message },
+                })
+            }, 2000)
         } catch (err: unknown) {
             setError(
                 err instanceof Error
                     ? err.message
-                    : 'Failed to reset password. Please try again or request a new reset link.',
+                    : 'Failed to update password. Please try again.',
             )
         } finally {
             setLoading(false)
@@ -135,10 +156,12 @@ export default function ResetPasswordPage() {
                     {/* Heading */}
                     <div className="text-center">
                         <h1 className="text-2xl font-bold tracking-tight text-text">
-                            Reset your password
+                            {isLoggedIn ? 'Change your password' : 'Reset your password'}
                         </h1>
                         <p className="mt-1 text-sm text-muted">
-                            Enter your reset token and your new account password.
+                            {isLoggedIn
+                                ? 'Update your current or temporary password to secure your account.'
+                                : 'Enter your reset token and your new account password.'}
                         </p>
                     </div>
 
@@ -147,6 +170,9 @@ export default function ResetPasswordPage() {
                             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-600">
                                 <CheckCircle2 size={28} />
                             </div>
+                            <h3 className="text-base font-bold text-text">
+                                Password Changed Successfully!
+                            </h3>
                             <p className="text-sm font-semibold text-emerald-700">
                                 {successMessage}
                             </p>
@@ -155,7 +181,13 @@ export default function ResetPasswordPage() {
                             </p>
                             <button
                                 type="button"
-                                onClick={() => navigate('/login')}
+                                onClick={() => {
+                                    logout()
+                                    navigate('/login', {
+                                        replace: true,
+                                        state: { successNotice: successMessage },
+                                    })
+                                }}
                                 className="inline-flex items-center justify-center rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover"
                             >
                                 Back to Sign in
@@ -173,26 +205,28 @@ export default function ResetPasswordPage() {
                                 </div>
                             )}
 
-                            {/* Token input (optional if logged in) */}
-                            <div>
-                                <label className="mb-1 block text-xs font-semibold text-text">
-                                    Reset / Access Token <span className="text-muted font-normal">(optional if already logged in)</span>
-                                </label>
-                                <div className="relative">
-                                    <KeyRound
-                                        size={16}
-                                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
-                                    />
-                                    <input
-                                        type="text"
-                                        value={token}
-                                        onChange={(e) => setToken(e.target.value)}
-                                        placeholder="Paste your reset token here (if provided)"
-                                        disabled={loading}
-                                        className="w-full rounded-lg border border-border bg-surface py-2.5 pl-10 pr-3 text-sm text-text placeholder:text-muted/70 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
-                                    />
+                            {/* Token input (only if not logged in) */}
+                            {!isLoggedIn && (
+                                <div>
+                                    <label className="mb-1 block text-xs font-semibold text-text">
+                                        Reset / Access Token <span className="text-muted font-normal">(optional if already logged in)</span>
+                                    </label>
+                                    <div className="relative">
+                                        <KeyRound
+                                            size={16}
+                                            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+                                        />
+                                        <input
+                                            type="text"
+                                            value={token}
+                                            onChange={(e) => setToken(e.target.value)}
+                                            placeholder="Paste your reset token here (if provided)"
+                                            disabled={loading}
+                                            className="w-full rounded-lg border border-border bg-surface py-2.5 pl-10 pr-3 text-sm text-text placeholder:text-muted/70 outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                        />
+                                    </div>
                                 </div>
-                            </div>
+                            )}
 
                             {/* Old / Temporary Password */}
                             <div>
@@ -287,22 +321,36 @@ export default function ResetPasswordPage() {
                                 {loading ? (
                                     <>
                                         <Loader2 size={16} className="animate-spin" />
-                                        <span>Resetting password...</span>
+                                        <span>{isLoggedIn ? 'Updating password...' : 'Resetting password...'}</span>
                                     </>
                                 ) : (
-                                    <span>Reset Password</span>
+                                    <span>{isLoggedIn ? 'Update Password' : 'Reset Password'}</span>
                                 )}
                             </button>
 
                             <div className="text-center pt-2">
-                                <button
-                                    type="button"
-                                    onClick={() => navigate('/login')}
-                                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-text transition"
-                                >
-                                    <ArrowLeft size={14} />
-                                    <span>Back to Sign in</span>
-                                </button>
+                                {isLoggedIn ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            logout()
+                                            navigate('/login', { replace: true })
+                                        }}
+                                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-text transition"
+                                    >
+                                        <LogOut size={14} />
+                                        <span>Sign out</span>
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        onClick={() => navigate('/login')}
+                                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-text transition"
+                                    >
+                                        <ArrowLeft size={14} />
+                                        <span>Back to Sign in</span>
+                                    </button>
+                                )}
                             </div>
                         </form>
                     )}
