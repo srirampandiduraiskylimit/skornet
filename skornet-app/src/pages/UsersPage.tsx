@@ -1,32 +1,35 @@
 import { useState, useMemo, useEffect } from 'react'
 import {
-    Search,
     UserCheck,
     Shield,
     Users as UsersIcon,
     AlertCircle,
     CheckCircle2,
     KeyRound,
+    Eye,
+    Mail,
+    Phone,
+    Copy,
+    Check,
+    X,
 } from 'lucide-react'
 import { useUsers } from '../hooks/useUsers'
 import { useRoles } from '../hooks/useRoles'
+import MuiReactTable, { type ColumnDef } from '../components/MuiReactTable'
 
-type ActiveFilter = 'all' | 'active' | 'inactive'
+type User = ReturnType<typeof useUsers>['users'][number]
+
+function formatIndianPhone(raw: string | null | undefined): string {
+    if (!raw) return '—'
+    const digits = raw.replace(/\D/g, '')
+    const tenDigits = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits
+    return tenDigits ? `+91 ${tenDigits}` : raw
+}
 
 export default function UsersPage() {
-    const [search, setSearch] = useState('')
-    const [debouncedSearch, setDebouncedSearch] = useState('')
     const [selectedRoleId, setSelectedRoleId] = useState<string>('all')
-    const [activeFilter, setActiveFilter] = useState<ActiveFilter>('all')
-    const [page, setPage] = useState(1)
-
-    // Debounce search input by 300ms to avoid unnecessary requests while typing
-    useEffect(() => {
-        const timer = setTimeout(() => {
-            setDebouncedSearch(search)
-        }, 300)
-        return () => clearTimeout(timer)
-    }, [search])
+    const [inspectUser, setInspectUser] = useState<User | null>(null)
+    const [copiedId, setCopiedId] = useState(false)
 
     const { roles, loading: loadingRoles } = useRoles()
 
@@ -37,53 +40,25 @@ export default function UsersPage() {
         return map
     }, [roles])
 
-    // Memoize params to ensure stable reference across re-renders
     const queryParams = useMemo(
         () => ({
-            search: debouncedSearch.trim() || undefined,
-            role_id: selectedRoleId !== 'all' ? selectedRoleId : undefined,
-            is_active: activeFilter === 'all' ? undefined : activeFilter === 'active',
-            page,
-            page_size: 15,
+            page: 1,
+            page_size: 100,
         }),
-        [debouncedSearch, selectedRoleId, activeFilter, page],
+        [],
     )
 
-    // Fetch users using the hook with backend params
     const {
         users,
         loading: loadingUsers,
         error,
         total,
-        pageSize,
         refetch,
     } = useUsers(queryParams)
 
-    const handleSearchChange = (val: string) => {
-        setSearch(val)
-        setPage(1)
-    }
-
-    const handleRoleChange = (roleId: string) => {
-        setSelectedRoleId(roleId)
-        setPage(1)
-    }
-
-    const handleActiveFilterChange = (filter: ActiveFilter) => {
-        setActiveFilter(filter)
-        setPage(1)
-    }
-
-    const handlePageChange = (newPage: number) => {
-        setPage(newPage)
-    }
-
-    const totalPages = Math.max(1, Math.ceil(total / pageSize))
-
-    const activeCount = useMemo(
-        () => users.filter((u) => u.is_active).length,
-        [users],
-    )
+    useEffect(() => {
+        setCopiedId(false)
+    }, [inspectUser])
 
     const formatRoleName = (roleId: string): string => {
         const found = roleMap.get(roleId)
@@ -98,292 +73,444 @@ export default function UsersPage() {
         const name = roleMap.get(roleId)?.name?.toLowerCase() || ''
         switch (name) {
             case 'super_admin':
-                return 'bg-purple-100 text-purple-700 border-purple-200'
+                return 'bg-purple-50 text-purple-700 ring-1 ring-purple-200'
             case 'admin':
-                return 'bg-rose-100 text-rose-700 border-rose-200'
+                return 'bg-primary-light text-primary ring-1 ring-primary/20'
             case 'technician':
-                return 'bg-blue-100 text-blue-700 border-blue-200'
+                return 'bg-blue-50 text-blue-700 ring-1 ring-blue-200'
             case 'customer':
-                return 'bg-emerald-100 text-emerald-700 border-emerald-200'
+                return 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
             default:
-                return 'bg-slate-100 text-slate-700 border-slate-200'
+                return 'bg-neutral-light text-text ring-1 ring-border'
         }
     }
 
+    // Platform-wide KPI stats
+    const stats = useMemo(() => {
+        const totalCount = Math.max(total, users.length)
+        const active = users.filter((u) => u.is_active).length
+        const tempPassword = users.filter((u) => u.must_change_password).length
+        return { total: totalCount, active, tempPassword }
+    }, [users, total])
+
+    // Role-filtered users
+    const filteredUsers = useMemo(() => {
+        if (selectedRoleId === 'all') return users
+        return users.filter((u) => u.role_id === selectedRoleId)
+    }, [users, selectedRoleId])
+
+    const columns = useMemo<ColumnDef<User>[]>(
+        () => [
+            {
+                id: 'user',
+                header: 'User',
+                accessorFn: (u) => `${u.full_name ?? ''} ${u.email ?? ''}`,
+                enableSorting: true,
+                enableFiltering: true,
+                filterType: 'text',
+                cell: ({ row }) => {
+                    const name = row.full_name || '—'
+                    return (
+                        <div className="min-w-0">
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.stopPropagation()
+                                    setInspectUser(row)
+                                }}
+                                title={`Account ID: ${row.id}`}
+                                className="truncate text-left text-xs font-bold text-text hover:text-primary transition cursor-pointer"
+                            >
+                                {name}
+                            </button>
+                            <p className="truncate text-[11px] text-muted">
+                                {formatRoleName(row.role_id)} Account
+                            </p>
+                        </div>
+                    )
+                },
+            },
+            {
+                id: 'contact',
+                header: 'Contact Details',
+                accessorFn: (u) => `${u.email ?? ''} ${u.phone ?? ''}`,
+                enableSorting: true,
+                enableFiltering: true,
+                filterType: 'text',
+                cell: ({ row }) => (
+                    <div className="space-y-0.5 text-xs">
+                        <p className="flex items-center gap-1.5 font-medium text-text">
+                            <Mail size={12} className="text-muted shrink-0" />
+                            <span className="truncate">{row.email || '—'}</span>
+                        </p>
+                        <p className="flex items-center gap-1.5 text-[11px] text-muted tabular-nums">
+                            <Phone size={12} className="text-muted shrink-0" />
+                            <span>{formatIndianPhone(row.phone)}</span>
+                        </p>
+                    </div>
+                ),
+            },
+            {
+                id: 'role',
+                header: 'Role',
+                accessorFn: (u) => formatRoleName(u.role_id),
+                enableSorting: true,
+                enableFiltering: true,
+                filterType: 'select',
+                cell: ({ row }) => (
+                    <span
+                        className={`inline-flex items-center rounded-lg px-2.5 py-1 text-xs font-semibold ${getRoleBadgeStyle(
+                            row.role_id,
+                        )}`}
+                    >
+                        {formatRoleName(row.role_id)}
+                    </span>
+                ),
+            },
+            {
+                id: 'security',
+                header: 'Security',
+                accessorFn: (u) => (u.must_change_password ? 'Temporary Password' : 'Password Set'),
+                enableSorting: true,
+                enableFiltering: true,
+                filterType: 'select',
+                filterOptions: [
+                    { label: 'Password Set', value: 'Password Set' },
+                    { label: 'Temporary Password', value: 'Temporary Password' },
+                ],
+                cell: ({ row }) =>
+                    row.must_change_password ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700 ring-1 ring-amber-200">
+                            <KeyRound size={12} className="shrink-0 text-amber-600" />
+                            Temporary Password
+                        </span>
+                    ) : (
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                            <CheckCircle2 size={12} className="shrink-0 text-emerald-600" />
+                            Password Set
+                        </span>
+                    ),
+            },
+            {
+                id: 'status',
+                header: 'Status',
+                accessorFn: (u) => (u.is_active ? 'Active' : 'Inactive'),
+                enableSorting: true,
+                enableFiltering: true,
+                filterType: 'select',
+                filterOptions: [
+                    { label: 'Active', value: 'Active' },
+                    { label: 'Inactive', value: 'Inactive' },
+                ],
+                cell: ({ row }) => (
+                    <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                            row.is_active
+                                ? 'bg-success-light text-success ring-1 ring-success/20'
+                                : 'bg-neutral-light text-muted ring-1 ring-border'
+                        }`}
+                    >
+                        <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                                row.is_active ? 'bg-success' : 'bg-muted'
+                            }`}
+                        />
+                        {row.is_active ? 'Active' : 'Inactive'}
+                    </span>
+                ),
+            },
+            {
+                id: 'actions',
+                header: 'Action',
+                align: 'right',
+                enableSorting: false,
+                enableFiltering: false,
+                enableHiding: false,
+                cell: ({ row }) => (
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation()
+                            setInspectUser(row)
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-text shadow-2xs transition hover:bg-primary-light hover:text-primary hover:border-primary/30 cursor-pointer"
+                        title="View User Account Details"
+                    >
+                        <Eye size={12} />
+                        <span>View</span>
+                    </button>
+                ),
+            },
+        ],
+        [roleMap],
+    )
+
     return (
-        <div className="space-y-6">
-            {/* Header */}
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                    <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                        User Management
-                    </h1>
-                    <p className="text-sm text-slate-500">
-                        View and manage platform accounts, role assignments, and authentication status.
-                    </p>
-                </div>
-            </div>
+        <div className="w-full space-y-4 sm:space-y-5">
 
             {/* Error notice */}
             {error && (
                 <div
                     role="alert"
-                    className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+                    className="flex items-start gap-3 rounded-xl border border-danger/30 bg-danger-light p-4 text-xs font-semibold text-danger shadow-xs"
                 >
-                    <AlertCircle size={19} className="mt-0.5 shrink-0" />
-                    <p>{error}</p>
+                    <AlertCircle size={16} className="mt-0.5 shrink-0" />
+                    <p className="flex-1">{error}</p>
                     <button
                         type="button"
                         onClick={() => void refetch()}
-                        className="ml-auto text-xs font-bold underline hover:text-red-800"
+                        className="font-bold underline hover:no-underline cursor-pointer"
                     >
                         Retry
                     </button>
                 </div>
             )}
 
-            {/* Stat cards */}
-            <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                    <div className="flex items-center justify-between gap-4">
+            {/* 4 KPI Summary Cards */}
+            <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div
+                    onClick={() => setSelectedRoleId('all')}
+                    className="rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-primary/30 transition-all cursor-pointer"
+                >
+                    <div className="flex items-center justify-between">
                         <div>
-                            <p className="text-sm font-medium text-slate-500">Total Users</p>
-                            <p className="mt-2 text-3xl font-bold text-slate-900">{total}</p>
+                            <p className="text-xs font-semibold text-muted">Total Users</p>
+                            <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-text">
+                                {loadingUsers ? '...' : stats.total}
+                            </p>
                         </div>
-                        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
+                        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary-light text-primary ring-1 ring-primary/20">
                             <UsersIcon size={22} />
                         </div>
                     </div>
                 </div>
 
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                    <div className="flex items-center justify-between gap-4">
+                <div className="rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-success/30 transition-all">
+                    <div className="flex items-center justify-between">
                         <div>
-                            <p className="text-sm font-medium text-slate-500">Active (Current Page)</p>
-                            <p className="mt-2 text-3xl font-bold text-emerald-600">{activeCount}</p>
+                            <p className="text-xs font-semibold text-muted">Active Users</p>
+                            <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-success">
+                                {loadingUsers ? '...' : stats.active}
+                            </p>
                         </div>
-                        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
+                        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-success-light text-success ring-1 ring-success/20">
                             <UserCheck size={22} />
                         </div>
                     </div>
                 </div>
 
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                    <div className="flex items-center justify-between gap-4">
+                <div className="rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-amber-300 transition-all">
+                    <div className="flex items-center justify-between">
                         <div>
-                            <p className="text-sm font-medium text-slate-500">System Roles</p>
-                            <p className="mt-2 text-3xl font-bold text-slate-900">
-                                {loadingRoles ? '…' : roles.length}
+                            <p className="text-xs font-semibold text-muted">Temporary Passwords</p>
+                            <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-amber-600">
+                                {loadingUsers ? '...' : stats.tempPassword}
                             </p>
                         </div>
-                        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-purple-50 text-purple-600">
+                        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-50 text-amber-600 ring-1 ring-amber-200">
+                            <KeyRound size={22} />
+                        </div>
+                    </div>
+                </div>
+
+                <div className="rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-purple-300 transition-all">
+                    <div className="flex items-center justify-between">
+                        <div>
+                            <p className="text-xs font-semibold text-muted">System Roles</p>
+                            <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-text">
+                                {loadingRoles ? '...' : roles.length}
+                            </p>
+                        </div>
+                        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-purple-50 text-purple-600 ring-1 ring-purple-200">
                             <Shield size={22} />
                         </div>
                     </div>
                 </div>
             </section>
 
-            {/* Filters and Table */}
-            <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-                <div className="flex flex-col gap-4 border-b border-slate-100 p-5 lg:flex-row lg:items-center lg:justify-between">
-                    <div>
-                        <h2 className="font-bold text-slate-900">Registered Accounts</h2>
+            {/* Unified MuiReactTable */}
+            {loadingUsers ? (
+                <div className="flex flex-col items-center justify-center rounded-2xl border border-border bg-surface p-16 shadow-card">
+                    <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary-light border-t-primary" />
+                    <p className="mt-4 text-xs font-semibold text-muted">Loading users...</p>
+                </div>
+            ) : (
+                <MuiReactTable<User>
+                    data={filteredUsers}
+                    columns={columns}
+                    getRowId={(u) => u.id}
+                    onRowClick={(u) => setInspectUser(u)}
+                    exportFileName="users"
+                    initialPageSize={10}
+                    pageSizeOptions={[5, 10, 15, 25, 50]}
+                    topToolbarSlot={
+                        <div className="flex flex-wrap items-center gap-2">
+                            <div className="inline-flex flex-wrap rounded-lg bg-neutral-light p-0.5" role="tablist">
+                                <button
+                                    type="button"
+                                    role="tab"
+                                    aria-selected={selectedRoleId === 'all'}
+                                    onClick={() => setSelectedRoleId('all')}
+                                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                                        selectedRoleId === 'all'
+                                            ? 'bg-surface text-text shadow-2xs font-bold'
+                                            : 'text-muted hover:text-text'
+                                    }`}
+                                >
+                                    All Users{' '}
+                                    <span className="tabular-nums text-muted font-normal ml-0.5">
+                                        ({users.length})
+                                    </span>
+                                </button>
+                                {roles.map((r) => {
+                                    const roleCount = users.filter((u) => u.role_id === r.id).length
+                                    return (
+                                        <button
+                                            key={r.id}
+                                            type="button"
+                                            role="tab"
+                                            aria-selected={selectedRoleId === r.id}
+                                            onClick={() => setSelectedRoleId(r.id)}
+                                            className={`rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                                                selectedRoleId === r.id
+                                                    ? 'bg-surface text-text shadow-2xs font-bold'
+                                                    : 'text-muted hover:text-text'
+                                            }`}
+                                        >
+                                            {formatRoleName(r.id)}{' '}
+                                            <span className="tabular-nums text-muted font-normal ml-0.5">
+                                                ({roleCount})
+                                            </span>
+                                        </button>
+                                    )
+                                })}
+                            </div>
+                        </div>
+                    }
+                    emptyMessage="No user accounts found"
+                    emptySubMessage="Try adjusting your search criteria, role filter, or column filters."
+                />
+            )}
 
-                    </div>
-
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                        {/* Search input */}
-                        <div className="relative w-full sm:w-64">
-                            <Search
-                                size={17}
-                                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
-                            />
-                            <input
-                                type="search"
-                                value={search}
-                                onChange={(e) => handleSearchChange(e.target.value)}
-                                placeholder="Search by name, email..."
-                                aria-label="Search users"
-                                className="w-full rounded-xl border border-slate-200 py-2.5 pl-10 pr-3 text-sm outline-none transition placeholder:text-slate-400 focus:border-rose-500 focus:ring-4 focus:ring-rose-100"
-                            />
+            {/* User Account Details Modal */}
+            {inspectUser && (
+                <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="user-detail-title"
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs"
+                    onMouseDown={(e) => {
+                        if (e.target === e.currentTarget) setInspectUser(null)
+                    }}
+                >
+                    <div className="w-full max-w-md overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
+                        <div className="flex items-center justify-between border-b border-border bg-neutral-light/30 px-5 py-4">
+                            <div className="flex items-center gap-3">
+                                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-light font-extrabold text-primary text-sm">
+                                    {(inspectUser.full_name || 'U').charAt(0).toUpperCase()}
+                                </div>
+                                <div>
+                                    <h3 id="user-detail-title" className="text-sm font-bold text-text">
+                                        {inspectUser.full_name || 'User Account'}
+                                    </h3>
+                                    <p className="text-[11px] text-muted">
+                                        {formatRoleName(inspectUser.role_id)}
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setInspectUser(null)}
+                                aria-label="Close"
+                                className="rounded-lg p-1.5 text-muted hover:bg-neutral-light hover:text-text transition cursor-pointer"
+                            >
+                                <X size={18} />
+                            </button>
                         </div>
 
-                        {/* Role filter */}
-                        <select
-                            value={selectedRoleId}
-                            onChange={(e) => handleRoleChange(e.target.value)}
-                            aria-label="Filter by role"
-                            className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700 outline-none focus:border-rose-500 focus:ring-4 focus:ring-rose-100"
-                        >
-                            <option value="all">All Roles</option>
-                            {roles.map((r) => (
-                                <option key={r.id} value={r.id}>
-                                    {r.name.charAt(0).toUpperCase() + r.name.slice(1).replace('_', ' ')}
-                                </option>
-                            ))}
-                        </select>
+                        <div className="space-y-3 p-5 text-xs">
+                            <div className="rounded-xl border border-border/80 bg-neutral-light/25 p-3">
+                                <span className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                                    Account UUID
+                                </span>
+                                <div className="mt-1 flex items-center justify-between gap-2">
+                                    <code className="truncate font-mono text-[11px] text-text">
+                                        {inspectUser.id}
+                                    </code>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            void navigator.clipboard?.writeText(inspectUser.id)
+                                            setCopiedId(true)
+                                        }}
+                                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-surface px-2 py-1 text-[10px] font-semibold text-text hover:bg-neutral-light transition cursor-pointer"
+                                    >
+                                        {copiedId ? (
+                                            <>
+                                                <Check size={11} className="text-success" />
+                                                <span>Copied</span>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <Copy size={11} />
+                                                <span>Copy</span>
+                                            </>
+                                        )}
+                                    </button>
+                                </div>
+                            </div>
 
-                        {/* Status filter */}
-                        <select
-                            value={activeFilter}
-                            onChange={(e) =>
-                                handleActiveFilterChange(e.target.value as ActiveFilter)
-                            }
-                            aria-label="Filter by status"
-                            className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700 outline-none focus:border-rose-500 focus:ring-4 focus:ring-rose-100"
-                        >
-                            <option value="all">All Status</option>
-                            <option value="active">Active</option>
-                            <option value="inactive">Inactive</option>
-                        </select>
+                            <div className="grid grid-cols-2 gap-3">
+                                <div className="rounded-xl border border-border/80 p-3">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                                        Email Address
+                                    </span>
+                                    <p className="mt-1 truncate font-semibold text-text">
+                                        {inspectUser.email || '—'}
+                                    </p>
+                                </div>
+
+                                <div className="rounded-xl border border-border/80 p-3">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                                        Mobile Number
+                                    </span>
+                                    <p className="mt-1 font-semibold text-text tabular-nums">
+                                        {formatIndianPhone(inspectUser.phone)}
+                                    </p>
+                                </div>
+
+                                <div className="rounded-xl border border-border/80 p-3">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                                        Authentication
+                                    </span>
+                                    <p className="mt-1 font-semibold text-text">
+                                        {inspectUser.must_change_password ? 'Temporary Password' : 'Password Set'}
+                                    </p>
+                                </div>
+
+                                <div className="rounded-xl border border-border/80 p-3">
+                                    <span className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                                        Account Status
+                                    </span>
+                                    <p className={`mt-1 font-bold ${inspectUser.is_active ? 'text-success' : 'text-muted'}`}>
+                                        {inspectUser.is_active ? 'Active' : 'Inactive'}
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="border-t border-border bg-neutral-light/30 px-5 py-3 text-right">
+                            <button
+                                type="button"
+                                onClick={() => setInspectUser(null)}
+                                className="rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white hover:bg-primary-hover transition cursor-pointer"
+                            >
+                                Close
+                            </button>
+                        </div>
                     </div>
                 </div>
-
-                {loadingUsers ? (
-                    <div className="flex flex-col items-center justify-center px-5 py-16 text-center">
-                        <div className="h-8 w-8 animate-spin rounded-full border-4 border-rose-100 border-t-rose-600" />
-                        <p className="mt-4 text-sm text-slate-500">Loading users...</p>
-                    </div>
-                ) : users.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center px-5 py-16 text-center">
-                        <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
-                            <UsersIcon size={25} />
-                        </div>
-                        <h3 className="font-bold text-slate-800">No users found</h3>
-                        <p className="mt-2 max-w-sm text-sm text-slate-500">
-                            {search
-                                ? 'Try adjusting your search or filters.'
-                                : 'No user records currently exist.'}
-                        </p>
-                    </div>
-                ) : (
-                    <>
-                        <div className="overflow-x-auto">
-                            <table className="w-full min-w-[760px] text-left text-sm">
-                                <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                                    <tr>
-                                        <th className="px-5 py-4 font-semibold">User</th>
-                                        <th className="px-5 py-4 font-semibold">Contact</th>
-                                        <th className="px-5 py-4 font-semibold">Role</th>
-                                        <th className="px-5 py-4 font-semibold">Security</th>
-                                        <th className="px-5 py-4 font-semibold">Status</th>
-                                    </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                    {users.map((item) => (
-                                        <tr
-                                            key={item.id}
-                                            className="transition hover:bg-slate-50/80"
-                                        >
-                                            {/* Name & Avatar */}
-                                            <td className="px-5 py-4">
-                                                <div className="flex items-center gap-3">
-                                                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 font-bold text-rose-600">
-                                                        {(item.full_name || 'U').charAt(0).toUpperCase()}
-                                                    </div>
-                                                    <div>
-                                                        <p className="font-semibold text-slate-800">
-                                                            {item.full_name || '—'}
-                                                        </p>
-                                                        <p className="text-xs text-slate-400 font-mono">
-                                                            {item.id.slice(0, 8)}…
-                                                        </p>
-                                                    </div>
-                                                </div>
-                                            </td>
-
-                                            {/* Email & Phone */}
-                                            <td className="px-5 py-4">
-                                                <p className="font-medium text-slate-700">
-                                                    {item.email}
-                                                </p>
-                                                <p className="text-xs text-slate-500 mt-0.5">
-                                                    {item.phone || '—'}
-                                                </p>
-                                            </td>
-
-                                            {/* Role badge */}
-                                            <td className="px-5 py-4">
-                                                <span
-                                                    className={`inline-flex items-center rounded-md border px-2.5 py-1 text-xs font-semibold ${getRoleBadgeStyle(
-                                                        item.role_id,
-                                                    )}`}
-                                                >
-                                                    {formatRoleName(item.role_id)}
-                                                </span>
-                                            </td>
-
-                                            {/* Security / Temporary password */}
-                                            <td className="px-5 py-4">
-                                                {item.must_change_password ? (
-                                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700 border border-amber-200/60">
-                                                        <KeyRound size={12} />
-                                                        Temporary Password
-                                                    </span>
-                                                ) : (
-                                                    <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
-                                                        <CheckCircle2 size={13} className="text-emerald-500" />
-                                                        Password Set
-                                                    </span>
-                                                )}
-                                            </td>
-
-                                            {/* Status */}
-                                            <td className="px-5 py-4">
-                                                <span
-                                                    className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${item.is_active
-                                                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                                            : 'bg-slate-100 text-slate-600 border border-slate-200'
-                                                        }`}
-                                                >
-                                                    {item.is_active ? 'Active' : 'Inactive'}
-                                                </span>
-                                            </td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
-
-                        {/* Pagination footer */}
-                        <footer className="flex flex-col gap-3 border-t border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-                            <p className="text-sm text-slate-500">
-                                {total === 0
-                                    ? 'No users found'
-                                    : `Showing ${(page - 1) * pageSize + 1}–${Math.min(
-                                        page * pageSize,
-                                        total,
-                                    )} of ${total} users`}
-                            </p>
-
-                            <div className="flex items-center gap-2">
-                                <button
-                                    type="button"
-                                    disabled={page <= 1 || loadingUsers}
-                                    onClick={() => handlePageChange(page - 1)}
-                                    className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-                                >
-                                    Previous
-                                </button>
-
-                                <span className="px-2 text-sm text-slate-600">
-                                    Page {page} of {totalPages}
-                                </span>
-
-                                <button
-                                    type="button"
-                                    disabled={loadingUsers || page >= totalPages}
-                                    onClick={() => handlePageChange(page + 1)}
-                                    className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
-                                >
-                                    Next
-                                </button>
-                            </div>
-                        </footer>
-                    </>
-                )}
-            </section>
+            )}
         </div>
     )
 }
-

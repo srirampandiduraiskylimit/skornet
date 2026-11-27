@@ -10,9 +10,8 @@ import {
     ChevronsLeft,
     ChevronsRight,
     Columns3,
-    Equal,
+    Download,
     EyeOff,
-    Filter,
     Menu,
     MoreVertical,
     RotateCcw,
@@ -26,28 +25,19 @@ import {
 
 export type FilterType = 'text' | 'select' | 'number'
 
-export type FilterOperator =
-    | 'contains'
-    | 'equals'
-    | 'startsWith'
-    | 'endsWith'
-    | 'gt'
-    | 'lt'
-    | 'ne'
-    | 'empty'
-    | 'notEmpty'
-
 export interface ColumnDef<T> {
     id: string
     header: string
     accessorKey?: keyof T
     accessorFn?: (row: T) => any
+    exportFn?: (row: T) => string | number | null | undefined
     filterFn?: (row: T, filterValue: string) => boolean
     cell?: (info: { row: T; value: any; isExpanded: boolean; toggleExpand: () => void }) => React.ReactNode
     enableSorting?: boolean
     enableFiltering?: boolean
     enableHiding?: boolean
     enableResizing?: boolean
+    enableExport?: boolean
     filterType?: FilterType
     filterOptions?: { label: string; value: string }[]
     align?: 'left' | 'center' | 'right'
@@ -77,6 +67,8 @@ export interface MuiReactTableProps<T> {
     enableColumnVisibility?: boolean
     enableDensityToggle?: boolean
     enableColumnResizing?: boolean
+    enableExport?: boolean
+    exportFileName?: string
     initialDensity?: TableDensity
     emptyMessage?: string
     emptySubMessage?: string
@@ -85,17 +77,81 @@ export interface MuiReactTableProps<T> {
     onExpandedRowChange?: (id: string | number | null) => void
 }
 
-const FILTER_OPERATORS: { id: FilterOperator; label: string; symbol: string }[] = [
-    { id: 'contains', label: 'Contains', symbol: '~' },
-    { id: 'equals', label: 'Equals', symbol: '=' },
-    { id: 'startsWith', label: 'Starts with', symbol: 'a..' },
-    { id: 'endsWith', label: 'Ends with', symbol: '..a' },
-    { id: 'ne', label: 'Not equal', symbol: '≠' },
-    { id: 'gt', label: 'Greater than', symbol: '>' },
-    { id: 'lt', label: 'Less than', symbol: '<' },
-    { id: 'empty', label: 'Is empty', symbol: '∅' },
-    { id: 'notEmpty', label: 'Is not empty', symbol: '!' },
-]
+function escapeXml(value: unknown): string {
+    const raw =
+        value === null || value === undefined
+            ? ''
+            : Array.isArray(value)
+              ? value.join(', ')
+              : typeof value === 'object'
+                ? JSON.stringify(value)
+                : String(value)
+
+    return raw
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;')
+}
+
+function buildExcelXml(
+    sheetTitle: string,
+    headers: string[],
+    rows: Array<Array<string | number | null | undefined>>,
+): string {
+    const safeSheetName =
+        sheetTitle
+            .replace(/[\\/?*[\]:]/g, ' ')
+            .trim()
+            .slice(0, 31) || 'Records'
+
+    const headerCells = headers
+        .map(
+            (h) =>
+                `<Cell ss:StyleID="HeaderStyle"><Data ss:Type="String">${escapeXml(h)}</Data></Cell>`,
+        )
+        .join('')
+
+    const dataRows = rows
+        .map((row) => {
+            const cells = row
+                .map((val) => {
+                    if (typeof val === 'number' && Number.isFinite(val)) {
+                        return `<Cell><Data ss:Type="Number">${val}</Data></Cell>`
+                    }
+                    return `<Cell><Data ss:Type="String">${escapeXml(val)}</Data></Cell>`
+                })
+                .join('')
+            return `<Row>${cells}</Row>`
+        })
+        .join('\n')
+
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:o="urn:schemas-microsoft-com:office:office"
+ xmlns:x="urn:schemas-microsoft-com:office:excel"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+ <Styles>
+  <Style ss:ID="Default" ss:Name="Normal">
+   <Alignment ss:Vertical="Center"/>
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Color="#1E293B"/>
+  </Style>
+  <Style ss:ID="HeaderStyle">
+   <Alignment ss:Vertical="Center"/>
+   <Font ss:FontName="Calibri" ss:Size="11" ss:Bold="1" ss:Color="#133D6B"/>
+   <Interior ss:Color="#DBE5F2" ss:Pattern="Solid"/>
+  </Style>
+ </Styles>
+ <Worksheet ss:Name="${escapeXml(safeSheetName)}">
+  <Table>
+   <Row ss:Height="24">${headerCells}</Row>
+   ${dataRows}
+  </Table>
+ </Worksheet>
+</Workbook>`
+}
 
 /* ------------------------------------------------------------------ */
 /* Component: MuiReactTable                                           */
@@ -115,12 +171,13 @@ export default function MuiReactTable<T>({
     initialSortDirection,
     pageSizeOptions = [5, 10, 15],
     initialPageSize = 10,
-    enableGlobalFilter = true,
     enableColumnFilters = true,
     enablePagination = true,
     enableColumnVisibility = true,
     enableDensityToggle = true,
     enableColumnResizing = true,
+    enableExport = true,
+    exportFileName,
     initialDensity = 'standard',
     emptyMessage = 'No matching records found',
     emptySubMessage = 'Try clearing your search or adjusting filters to view results.',
@@ -147,35 +204,21 @@ export default function MuiReactTable<T>({
     const [sortColumn, setSortColumn] = useState<string | null>(initialSortColumn ?? null)
     const [sortDirection, setSortDirection] = useState<'asc' | 'desc' | null>(initialSortDirection ?? null)
 
-    // 4. Global Search State
-    const [globalFilter, setGlobalFilter] = useState('')
-    const [isSearchOpen, setIsSearchOpen] = useState(false)
-    const searchInputRef = useRef<HTMLInputElement>(null)
-
-    // 5. Column Filter State & Operators
+    // 4. Per-Column Search State (Always visible directly below headers)
     const [columnFilters, setColumnFilters] = useState<Record<string, string>>({})
-    const [columnOperators, setColumnOperators] = useState<Record<string, FilterOperator>>(() => {
-        const ops: Record<string, FilterOperator> = {}
-        columns.forEach((c) => {
-            ops[c.id] = 'contains'
-        })
-        return ops
-    })
-    const [showColumnFilters, setShowColumnFilters] = useState(false)
-    const [activeFilterPopupColId, setActiveFilterPopupColId] = useState<string | null>(null)
 
-    // 6. Column Options Menu State (⋮)
+    // 5. Column Options Menu State (⋮)
     const [activeMenuColId, setActiveMenuColId] = useState<string | null>(null)
 
-    // 7. Column Resizing State
+    // 6. Column Resizing State
     const [columnWidths, setColumnWidths] = useState<Record<string, number>>({})
     const resizingColRef = useRef<{ id: string; startX: number; startWidth: number } | null>(null)
 
-    // 8. Pagination State
+    // 7. Pagination State
     const [page, setPage] = useState(1)
     const [pageSize, setPageSize] = useState(initialPageSize)
 
-    // 9. Expandable Row State
+    // 8. Expandable Row State
     const [internalExpandedId, setInternalExpandedId] = useState<string | number | null>(null)
     const isControlledExpand = controlledExpandedId !== undefined
     const activeExpandedId = isControlledExpand ? controlledExpandedId : internalExpandedId
@@ -196,7 +239,6 @@ export default function MuiReactTable<T>({
                 setIsDensityMenuOpen(false)
                 setIsColVisibilityOpen(false)
                 setActiveMenuColId(null)
-                setActiveFilterPopupColId(null)
             }
         }
         const handleKeyDown = (e: KeyboardEvent) => {
@@ -204,7 +246,6 @@ export default function MuiReactTable<T>({
                 setIsDensityMenuOpen(false)
                 setIsColVisibilityOpen(false)
                 setActiveMenuColId(null)
-                setActiveFilterPopupColId(null)
             }
         }
         document.addEventListener('mousedown', handleClickOutside)
@@ -242,7 +283,7 @@ export default function MuiReactTable<T>({
     const handleResizeStart = (colId: string, e: React.MouseEvent) => {
         e.preventDefault()
         e.stopPropagation()
-        const thElement = (e.currentTarget.parentElement as HTMLElement)
+        const thElement = e.currentTarget.parentElement as HTMLElement
         const currentWidth = thElement ? thElement.offsetWidth : 150
         resizingColRef.current = {
             id: colId,
@@ -313,78 +354,22 @@ export default function MuiReactTable<T>({
         setSortDirection(null)
     }
 
-    // Reset all filters
+    // Reset all column searches
     const handleResetFilters = () => {
-        setGlobalFilter('')
         setColumnFilters({})
         setPage(1)
     }
 
-    const activeFilterCount = Object.values(columnFilters).filter((v) => v !== '' && v !== undefined).length
+    const activeFilterCount = Object.values(columnFilters).filter(
+        (v) => v !== '' && v !== undefined,
+    ).length
 
-    // Evaluate single column filter with operator
-    const evaluateFilter = (rowVal: any, filterVal: string, op: FilterOperator = 'contains'): boolean => {
-        if (op === 'empty') {
-            return rowVal === null || rowVal === undefined || String(rowVal).trim() === ''
-        }
-        if (op === 'notEmpty') {
-            return rowVal !== null && rowVal !== undefined && String(rowVal).trim() !== ''
-        }
-        if (!filterVal && filterVal !== '0') return true
-        if (rowVal === null || rowVal === undefined) return false
-
-        const sRow = String(rowVal).toLowerCase()
-        const sFilter = filterVal.toLowerCase()
-
-        switch (op) {
-            case 'equals':
-                return sRow === sFilter
-            case 'startsWith':
-                return sRow.startsWith(sFilter)
-            case 'endsWith':
-                return sRow.endsWith(sFilter)
-            case 'ne':
-                return sRow !== sFilter
-            case 'gt': {
-                const nRow = Number(rowVal)
-                const nFilter = Number(filterVal)
-                if (!isNaN(nRow) && !isNaN(nFilter)) return nRow > nFilter
-                return sRow > sFilter
-            }
-            case 'lt': {
-                const nRow = Number(rowVal)
-                const nFilter = Number(filterVal)
-                if (!isNaN(nRow) && !isNaN(nFilter)) return nRow < nFilter
-                return sRow < sFilter
-            }
-            case 'contains':
-            default:
-                return sRow.includes(sFilter)
-        }
-    }
-
-    // Filter data
+    // Filter data using per-column search inputs
     const filteredData = useMemo(() => {
         return data.filter((row) => {
-            // Global Filter across visible columns
-            if (globalFilter.trim()) {
-                const q = globalFilter.trim().toLowerCase()
-                const matchesGlobal = displayedColumns.some((col) => {
-                    const val = getRowValue(row, col)
-                    if (val === null || val === undefined) return false
-                    return String(val).toLowerCase().includes(q)
-                })
-                if (!matchesGlobal) return false
-            }
-
-            // Column Filters
             for (const col of displayedColumns) {
-                const op = columnOperators[col.id] || 'contains'
                 const filterVal = columnFilters[col.id]?.trim() ?? ''
-
-                if (!filterVal && op !== 'empty' && op !== 'notEmpty') {
-                    continue
-                }
+                if (!filterVal) continue
 
                 if (col.filterFn) {
                     if (!col.filterFn(row, filterVal)) return false
@@ -392,13 +377,14 @@ export default function MuiReactTable<T>({
                 }
 
                 const rowVal = getRowValue(row, col)
+                if (rowVal === null || rowVal === undefined) return false
 
                 if (col.filterType === 'select') {
-                    if (filterVal && String(rowVal).toLowerCase() !== filterVal.toLowerCase()) {
+                    if (String(rowVal).toLowerCase() !== filterVal.toLowerCase()) {
                         return false
                     }
                 } else {
-                    if (!evaluateFilter(rowVal, filterVal, op)) {
+                    if (!String(rowVal).toLowerCase().includes(filterVal.toLowerCase())) {
                         return false
                     }
                 }
@@ -406,9 +392,9 @@ export default function MuiReactTable<T>({
 
             return true
         })
-    }, [data, displayedColumns, globalFilter, columnFilters, columnOperators])
+    }, [data, displayedColumns, columnFilters])
 
-    // Sort data
+    // Sort filtered data
     const sortedData = useMemo(() => {
         if (!sortColumn || !sortDirection) return filteredData
 
@@ -436,6 +422,46 @@ export default function MuiReactTable<T>({
         })
     }, [filteredData, sortColumn, sortDirection, columns])
 
+    // Export ONLY the currently searched & filtered records (sortedData) as an Excel workbook (.xls)
+    const handleDownloadExcel = () => {
+        if (sortedData.length === 0) return
+
+        const exportableCols = displayedColumns.filter(
+            (col) => col.id !== 'actions' && col.id !== 'action' && col.enableExport !== false,
+        )
+
+        const headers = exportableCols.map((col) => col.header)
+        const rows = sortedData.map((row) =>
+            exportableCols.map((col) => {
+                const val = col.exportFn ? col.exportFn(row) : getRowValue(row, col)
+                return val === undefined ? '' : val
+            }),
+        )
+
+        const baseName =
+            exportFileName ||
+            (typeof title === 'string' && title.trim()
+                ? title.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')
+                : 'filtered-records')
+
+        const xmlWorkbook = buildExcelXml(baseName, headers, rows)
+        const blob = new Blob([xmlWorkbook], {
+            type: 'application/vnd.ms-excel;charset=utf-8;',
+        })
+        const url = URL.createObjectURL(blob)
+
+        const dateStamp = new Date().toISOString().slice(0, 10)
+        const suffix = activeFilterCount > 0 || sortedData.length !== data.length ? '-filtered' : ''
+
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `${baseName}${suffix}-${dateStamp}.xls`
+        document.body.appendChild(link)
+        link.click()
+        document.body.removeChild(link)
+        URL.revokeObjectURL(url)
+    }
+
     // Pagination calculations
     const totalCount = sortedData.length
     const pageCount = Math.max(1, Math.ceil(totalCount / pageSize))
@@ -452,7 +478,7 @@ export default function MuiReactTable<T>({
 
     // Density padding classes
     const densityClasses = {
-        compact: 'py-1.5 px-3 text-xs',
+        compact: 'py-1.5 px-4 text-xs',
         standard: 'py-2.5 px-4 text-sm',
         comfortable: 'py-3.5 px-4 text-sm',
     }[density]
@@ -463,10 +489,10 @@ export default function MuiReactTable<T>({
             className="relative overflow-hidden rounded-xl border border-border/80 bg-surface shadow-xs transition-all"
         >
             {/* ------------------------------------------------------------------ */}
-            {/* Top Toolbar (Exact MRT Layout)                                     */}
+            {/* Top Toolbar (Tabs on Left, Excel Download + Columns + Density)     */}
             {/* ------------------------------------------------------------------ */}
             <div className="flex flex-col gap-3 border-b border-border/70 p-3 sm:flex-row sm:items-center sm:justify-between">
-                {/* Left side: Title, Subtitle, or custom Slot (Tabs, Owner selector, etc.) */}
+                {/* Left side: Title, Subtitle, or custom Slot */}
                 <div className="flex flex-wrap items-center gap-2.5">
                     {title && (
                         <div>
@@ -477,94 +503,30 @@ export default function MuiReactTable<T>({
                     {topToolbarSlot}
                 </div>
 
-                {/* Right side: Global Search, Filters, Columns, Density, Custom Actions */}
+                {/* Right side: Filtered Excel Download Button, Columns, Density, Reset */}
                 <div className="flex flex-wrap items-center gap-1.5 self-end sm:self-auto">
-                    {/* Expandable / Open Search Box */}
-                    {enableGlobalFilter && (
-                        <div className="relative flex items-center">
-                            {isSearchOpen ? (
-                                <div className="relative flex items-center transition-all animate-in fade-in zoom-in-95 duration-150">
-                                    <Search
-                                        size={14}
-                                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
-                                    />
-                                    <input
-                                        ref={searchInputRef}
-                                        type="text"
-                                        autoFocus
-                                        value={globalFilter}
-                                        onChange={(e) => {
-                                            setGlobalFilter(e.target.value)
-                                            setPage(1)
-                                        }}
-                                        placeholder="Search all columns..."
-                                        aria-label="Search all columns"
-                                        className="w-48 sm:w-60 rounded-lg border border-border bg-surface py-1.5 pl-8 pr-7 text-xs text-text placeholder:text-muted/70 outline-none transition focus:border-primary focus:ring-1 focus:ring-primary/20"
-                                    />
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            if (globalFilter) {
-                                                setGlobalFilter('')
-                                                setPage(1)
-                                            } else {
-                                                setIsSearchOpen(false)
-                                            }
-                                        }}
-                                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted hover:text-text"
-                                        title={globalFilter ? 'Clear search' : 'Close search'}
-                                        aria-label="Clear or close search"
-                                    >
-                                        <X size={13} />
-                                    </button>
-                                </div>
-                            ) : (
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setIsSearchOpen(true)
-                                        setTimeout(() => searchInputRef.current?.focus(), 50)
-                                    }}
-                                    className={`relative rounded-lg p-2 transition ${
-                                        globalFilter
-                                            ? 'bg-primary-light text-primary ring-1 ring-primary/30'
-                                            : 'text-muted hover:bg-neutral-light hover:text-text'
-                                    }`}
-                                    title="Search"
-                                    aria-label="Toggle search"
-                                >
-                                    <Search size={16} />
-                                    {globalFilter && (
-                                        <span className="absolute -right-0.5 -top-0.5 flex h-2 w-2 rounded-full bg-primary" />
-                                    )}
-                                </button>
-                            )}
-                        </div>
-                    )}
-
-                    {/* Filter Funnel Toggle Icon (Screenshot Icon #2) */}
-                    {enableColumnFilters && (
+                    {enableExport && (
                         <button
                             type="button"
-                            onClick={() => setShowColumnFilters((prev) => !prev)}
-                            className={`relative rounded-lg p-2 transition ${
-                                showColumnFilters || activeFilterCount > 0
-                                    ? 'bg-primary-light text-primary ring-1 ring-primary/30'
-                                    : 'text-muted hover:bg-neutral-light hover:text-text'
-                            }`}
-                            title="Toggle column filters"
-                            aria-label="Toggle column filters"
+                            onClick={handleDownloadExcel}
+                            disabled={sortedData.length === 0}
+                            title={
+                                sortedData.length === 0
+                                    ? 'No matching records to download'
+                                    : `Download ${sortedData.length} filtered record${sortedData.length === 1 ? '' : 's'} as Excel`
+                            }
+                            aria-label="Download filtered Excel"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-primary/30 bg-primary-light/70 px-3 py-1.5 text-xs font-bold text-primary shadow-2xs transition hover:bg-primary hover:text-white disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
                         >
-                            <Filter size={16} />
-                            {activeFilterCount > 0 && (
-                                <span className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-white shadow-xs">
-                                    {activeFilterCount}
-                                </span>
-                            )}
+                            <Download size={14} strokeWidth={2.4} />
+                            <span>Download</span>
+                            <span className="rounded-md bg-white/85 px-1.5 py-0.2 text-[10px] font-extrabold text-primary tabular-nums">
+                                {sortedData.length}
+                            </span>
                         </button>
                     )}
 
-                    {/* Columns Visibility Icon (Screenshot Icon #3: Columns3) */}
+                    {/* Columns Visibility Icon */}
                     {enableColumnVisibility && (
                         <div className="relative">
                             <button
@@ -573,9 +535,8 @@ export default function MuiReactTable<T>({
                                     setIsColVisibilityOpen((prev) => !prev)
                                     setIsDensityMenuOpen(false)
                                     setActiveMenuColId(null)
-                                    setActiveFilterPopupColId(null)
                                 }}
-                                className={`rounded-lg p-2 transition ${
+                                className={`rounded-lg p-2 transition cursor-pointer ${
                                     isColVisibilityOpen
                                         ? 'bg-neutral-light text-text'
                                         : 'text-muted hover:bg-neutral-light hover:text-text'
@@ -586,7 +547,6 @@ export default function MuiReactTable<T>({
                                 <Columns3 size={16} />
                             </button>
 
-                            {/* Column Visibility Dropdown */}
                             {isColVisibilityOpen && (
                                 <div className="absolute right-0 top-full z-40 mt-1.5 w-64 rounded-xl border border-border bg-surface p-2.5 shadow-lg animate-in fade-in zoom-in-95">
                                     <div className="flex items-center justify-between border-b border-border/70 pb-2">
@@ -599,7 +559,7 @@ export default function MuiReactTable<T>({
                                                     columns.forEach((c) => (allVisible[c.id] = true))
                                                     setVisibleColumns(allVisible)
                                                 }}
-                                                className="text-[11px] font-medium text-primary hover:underline"
+                                                className="text-[11px] font-medium text-primary hover:underline cursor-pointer"
                                             >
                                                 Show all
                                             </button>
@@ -607,19 +567,17 @@ export default function MuiReactTable<T>({
                                             <button
                                                 type="button"
                                                 onClick={() => {
-                                                    // Keep at least the first column
                                                     const hideAll: Record<string, boolean> = {}
                                                     columns.forEach((c, idx) => (hideAll[c.id] = idx === 0))
                                                     setVisibleColumns(hideAll)
                                                 }}
-                                                className="text-[11px] font-medium text-muted hover:text-text"
+                                                className="text-[11px] font-medium text-muted hover:text-text cursor-pointer"
                                             >
                                                 Hide all
                                             </button>
                                         </div>
                                     </div>
 
-                                    {/* Column Search */}
                                     {columns.length > 5 && (
                                         <div className="mt-2">
                                             <input
@@ -632,13 +590,12 @@ export default function MuiReactTable<T>({
                                         </div>
                                     )}
 
-                                    {/* Columns List */}
                                     <div className="mt-2 max-h-56 overflow-y-auto space-y-1">
                                         {columns
                                             .filter((c) =>
                                                 colSearchQuery
                                                     ? c.header.toLowerCase().includes(colSearchQuery.toLowerCase())
-                                                    : true
+                                                    : true,
                                             )
                                             .map((col) => {
                                                 const isVisible = visibleColumns[col.id] !== false
@@ -677,7 +634,7 @@ export default function MuiReactTable<T>({
                         </div>
                     )}
 
-                    {/* Density Toggle Icon (Screenshot Icon #4: Menu) */}
+                    {/* Density Toggle Icon */}
                     {enableDensityToggle && (
                         <div className="relative">
                             <button
@@ -686,9 +643,8 @@ export default function MuiReactTable<T>({
                                     setIsDensityMenuOpen((prev) => !prev)
                                     setIsColVisibilityOpen(false)
                                     setActiveMenuColId(null)
-                                    setActiveFilterPopupColId(null)
                                 }}
-                                className={`rounded-lg p-2 transition ${
+                                className={`rounded-lg p-2 transition cursor-pointer ${
                                     isDensityMenuOpen
                                         ? 'bg-neutral-light text-text'
                                         : 'text-muted hover:bg-neutral-light hover:text-text'
@@ -699,7 +655,6 @@ export default function MuiReactTable<T>({
                                 <Menu size={16} />
                             </button>
 
-                            {/* Density Dropdown */}
                             {isDensityMenuOpen && (
                                 <div className="absolute right-0 top-full z-40 mt-1.5 w-36 rounded-xl border border-border bg-surface p-1.5 shadow-lg animate-in fade-in zoom-in-95">
                                     {(['compact', 'standard', 'comfortable'] as TableDensity[]).map((d) => (
@@ -710,7 +665,7 @@ export default function MuiReactTable<T>({
                                                 setDensity(d)
                                                 setIsDensityMenuOpen(false)
                                             }}
-                                            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium capitalize transition ${
+                                            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium capitalize transition cursor-pointer ${
                                                 density === d
                                                     ? 'bg-primary-light font-bold text-primary'
                                                     : 'text-text hover:bg-neutral-light'
@@ -725,16 +680,16 @@ export default function MuiReactTable<T>({
                         </div>
                     )}
 
-                    {/* Reset All Filters Button */}
-                    {(globalFilter || activeFilterCount > 0 || sortColumn) && (
+                    {/* Reset All Searches & Sorting Button */}
+                    {(activeFilterCount > 0 || sortColumn) && (
                         <button
                             type="button"
                             onClick={() => {
                                 handleResetFilters()
                                 clearSort()
                             }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-border/80 bg-surface px-2.5 py-1.5 text-xs font-medium text-muted hover:text-text hover:bg-neutral-light transition"
-                            title="Reset all search, sorting and filters"
+                            className="inline-flex items-center gap-1 rounded-lg border border-border/80 bg-surface px-2.5 py-1.5 text-xs font-medium text-muted hover:text-text hover:bg-neutral-light transition cursor-pointer"
+                            title="Reset all sorting and column searches"
                         >
                             <RotateCcw size={12} />
                             <span>Reset</span>
@@ -747,12 +702,12 @@ export default function MuiReactTable<T>({
             </div>
 
             {/* ------------------------------------------------------------------ */}
-            {/* Table Area with Screenshot Matched Header Design                  */}
+            {/* Table Area: Single-Row Header [Title + Sort + ⋮] + Search Inputs   */}
             {/* ------------------------------------------------------------------ */}
             <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left">
                     <thead>
-                        {/* Main Header Row with Slate-Blue Background & Column Sub-Actions */}
+                        {/* Main Header Row: Title + Sort Icon + Three-Dot Menu all inline */}
                         <tr className="bg-[#dbe5f2] text-[#133d6b] border-b border-[#c4d4e6] select-none">
                             {hasSubRows && (
                                 <th
@@ -760,23 +715,22 @@ export default function MuiReactTable<T>({
                                     className="w-10 border-r border-[#c2d3e4] px-2 py-2.5 text-center text-xs font-bold"
                                 />
                             )}
-                            {displayedColumns.map((col) => {
-                                const canSort = col.enableSorting !== false
-                                const canFilter = col.enableFiltering !== false
+                            {displayedColumns.map((col, colIdx) => {
+                                const isActionCol = col.id === 'actions' || col.id === 'action'
+                                const canSort = col.enableSorting !== undefined ? col.enableSorting : !isActionCol
+                                const isRightEdgeCol = colIdx >= displayedColumns.length - 2
+
                                 const isSorted = sortColumn === col.id
                                 const currentFilter = columnFilters[col.id] || ''
-                                const currentOp = columnOperators[col.id] || 'contains'
-                                const isFiltered = currentFilter !== '' || currentOp === 'empty' || currentOp === 'notEmpty'
-                                const currentOpSymbol =
-                                    FILTER_OPERATORS.find((o) => o.id === currentOp)?.symbol || '='
+                                const isFiltered = currentFilter !== ''
 
                                 const customWidth = columnWidths[col.id] || col.width
                                 const alignClass =
                                     col.align === 'right'
                                         ? 'text-right'
                                         : col.align === 'center'
-                                        ? 'text-center'
-                                        : 'text-left'
+                                          ? 'text-center'
+                                          : 'text-left'
 
                                 return (
                                     <th
@@ -786,37 +740,29 @@ export default function MuiReactTable<T>({
                                             width: typeof customWidth === 'number' ? `${customWidth}px` : customWidth,
                                             minWidth: col.minWidth ? `${col.minWidth}px` : undefined,
                                         }}
-                                        className={`relative border-r border-[#c2d3e4] last:border-r-0 px-3 py-2 text-xs font-bold transition-colors ${alignClass}`}
+                                        className={`relative border-r border-[#c2d3e4] last:border-r-0 px-4 py-2.5 text-xs font-bold transition-colors ${alignClass}`}
                                     >
-                                        <div className="flex flex-col gap-1">
-                                            {/* Top: Column Title */}
-                                            <div
-                                                onClick={() => canSort && handleSort(col.id)}
-                                                className={`group flex items-center gap-1 font-semibold text-[#133d6b] truncate ${
-                                                    canSort ? 'cursor-pointer hover:text-[#0b2746]' : ''
-                                                } ${
-                                                    col.align === 'right'
-                                                        ? 'justify-end'
-                                                        : col.align === 'center'
-                                                        ? 'justify-center'
-                                                        : 'justify-start'
-                                                }`}
-                                                title={col.header}
-                                            >
-                                                <span className="truncate">{col.header}</span>
-                                            </div>
+                                        <div
+                                            className={`flex items-center gap-1.5 ${
+                                                col.align === 'right'
+                                                    ? 'justify-end'
+                                                    : col.align === 'center'
+                                                      ? 'justify-center'
+                                                      : 'justify-between'
+                                            }`}
+                                        >
+                                            {/* Left: Column Title + Sort Icon directly beside it */}
+                                            <div className="flex min-w-0 items-center gap-1">
+                                                <span
+                                                    onClick={() => canSort && handleSort(col.id)}
+                                                    className={`truncate font-semibold text-[#133d6b] ${
+                                                        canSort ? 'cursor-pointer hover:text-[#0b2746]' : ''
+                                                    }`}
+                                                    title={col.header}
+                                                >
+                                                    {col.header}
+                                                </span>
 
-                                            {/* Bottom: Sub-actions Row (Sort ⇅, Filter Mode =, Options ⋮) */}
-                                            <div
-                                                className={`flex items-center gap-1 text-[#55718f] ${
-                                                    col.align === 'right'
-                                                        ? 'justify-end'
-                                                        : col.align === 'center'
-                                                        ? 'justify-center'
-                                                        : 'justify-start'
-                                                }`}
-                                            >
-                                                {/* 1. Sort Button (⇅) */}
                                                 {canSort && (
                                                     <button
                                                         type="button"
@@ -824,10 +770,10 @@ export default function MuiReactTable<T>({
                                                             e.stopPropagation()
                                                             handleSort(col.id)
                                                         }}
-                                                        className={`rounded p-0.5 transition hover:bg-[#c9dbe9] ${
+                                                        className={`shrink-0 rounded p-0.5 transition hover:bg-[#c9dbe9] cursor-pointer ${
                                                             isSorted
-                                                                ? 'text-primary font-bold bg-[#c9dbe9]/60'
-                                                                : 'hover:text-[#133d6b]'
+                                                                ? 'text-primary font-bold bg-[#c9dbe9]/70'
+                                                                : 'text-[#55718f] hover:text-[#133d6b]'
                                                         }`}
                                                         title={`Sort by ${col.header} (${
                                                             isSorted
@@ -849,184 +795,23 @@ export default function MuiReactTable<T>({
                                                         )}
                                                     </button>
                                                 )}
+                                            </div>
 
-                                                {/* 2. Filter Mode Button (=) */}
-                                                {canFilter && (
-                                                    <div className="relative">
-                                                        <button
-                                                            type="button"
-                                                            onClick={(e) => {
-                                                                e.stopPropagation()
-                                                                setActiveFilterPopupColId(
-                                                                    activeFilterPopupColId === col.id ? null : col.id
-                                                                )
-                                                                setActiveMenuColId(null)
-                                                            }}
-                                                            className={`rounded p-0.5 transition hover:bg-[#c9dbe9] flex items-center justify-center min-w-[16px] ${
-                                                                isFiltered
-                                                                    ? 'text-primary font-bold bg-[#c9dbe9]/70 ring-1 ring-primary/40'
-                                                                    : 'hover:text-[#133d6b]'
-                                                            }`}
-                                                            title={`Filter Mode: ${currentOp}`}
-                                                            aria-label={`Filter mode for ${col.header}`}
-                                                        >
-                                                            {currentOp === 'equals' ? (
-                                                                <Equal size={13} />
-                                                            ) : (
-                                                                <span className="text-[11px] font-bold leading-none px-0.5">
-                                                                    {currentOpSymbol}
-                                                                </span>
-                                                            )}
-                                                        </button>
-
-                                                        {/* Filter Mode & Quick Filter Popover */}
-                                                        {activeFilterPopupColId === col.id && (
-                                                            <div
-                                                                onClick={(e) => e.stopPropagation()}
-                                                                className="absolute left-0 top-full z-50 mt-1 w-52 rounded-xl border border-border bg-surface p-2 shadow-xl animate-in fade-in zoom-in-95 text-left font-normal"
-                                                            >
-                                                                <div className="flex items-center justify-between border-b border-border/70 pb-1.5">
-                                                                    <span className="text-[11px] font-bold text-text truncate">
-                                                                        Filter: {col.header}
-                                                                    </span>
-                                                                    {isFiltered && (
-                                                                        <button
-                                                                            type="button"
-                                                                            onClick={() => {
-                                                                                setColumnFilters((prev) => ({
-                                                                                    ...prev,
-                                                                                    [col.id]: '',
-                                                                                }))
-                                                                                setColumnOperators((prev) => ({
-                                                                                    ...prev,
-                                                                                    [col.id]: 'contains',
-                                                                                }))
-                                                                                setPage(1)
-                                                                                setActiveFilterPopupColId(null)
-                                                                            }}
-                                                                            className="text-[10px] font-medium text-danger hover:underline"
-                                                                        >
-                                                                            Clear
-                                                                        </button>
-                                                                    )}
-                                                                </div>
-
-                                                                {/* Quick Input in Popover */}
-                                                                <div className="mt-2">
-                                                                    {col.filterType === 'select' ? (
-                                                                        <select
-                                                                            value={currentFilter}
-                                                                            onChange={(e) => {
-                                                                                setColumnFilters((prev) => ({
-                                                                                    ...prev,
-                                                                                    [col.id]: e.target.value,
-                                                                                }))
-                                                                                setPage(1)
-                                                                            }}
-                                                                            className="w-full rounded-md border border-border bg-surface px-2 py-1 text-xs text-text outline-none focus:border-primary"
-                                                                        >
-                                                                            <option value="">All options</option>
-                                                                            {(derivedFilterOptions[col.id] || []).map(
-                                                                                (opt) => (
-                                                                                    <option key={opt.value} value={opt.value}>
-                                                                                        {opt.label}
-                                                                                    </option>
-                                                                                )
-                                                                            )}
-                                                                        </select>
-                                                                    ) : (
-                                                                        <div className="relative">
-                                                                            <input
-                                                                                type="text"
-                                                                                value={currentFilter}
-                                                                                autoFocus
-                                                                                onChange={(e) => {
-                                                                                    setColumnFilters((prev) => ({
-                                                                                        ...prev,
-                                                                                        [col.id]: e.target.value,
-                                                                                    }))
-                                                                                    setPage(1)
-                                                                                }}
-                                                                                placeholder="Enter filter query..."
-                                                                                className="w-full rounded-md border border-border bg-surface px-2 py-1 text-xs text-text outline-none focus:border-primary"
-                                                                            />
-                                                                            {currentFilter && (
-                                                                                <button
-                                                                                    type="button"
-                                                                                    onClick={() => {
-                                                                                        setColumnFilters((prev) => ({
-                                                                                            ...prev,
-                                                                                            [col.id]: '',
-                                                                                        }))
-                                                                                        setPage(1)
-                                                                                    }}
-                                                                                    className="absolute right-1.5 top-1/2 -translate-y-1/2 text-muted hover:text-text"
-                                                                                >
-                                                                                    <X size={11} />
-                                                                                </button>
-                                                                            )}
-                                                                        </div>
-                                                                    )}
-                                                                </div>
-
-                                                                {/* Operator Choices */}
-                                                                {col.filterType !== 'select' && (
-                                                                    <div className="mt-2 border-t border-border/60 pt-1.5">
-                                                                        <span className="text-[10px] font-semibold text-muted uppercase tracking-wider">
-                                                                            Filter Mode
-                                                                        </span>
-                                                                        <div className="mt-1 max-h-36 overflow-y-auto space-y-0.5">
-                                                                            {FILTER_OPERATORS.map((op) => (
-                                                                                <button
-                                                                                    key={op.id}
-                                                                                    type="button"
-                                                                                    onClick={() => {
-                                                                                        setColumnOperators((prev) => ({
-                                                                                            ...prev,
-                                                                                            [col.id]: op.id,
-                                                                                        }))
-                                                                                        setPage(1)
-                                                                                    }}
-                                                                                    className={`flex w-full items-center justify-between rounded px-2 py-1 text-xs transition ${
-                                                                                        currentOp === op.id
-                                                                                            ? 'bg-primary-light font-bold text-primary'
-                                                                                            : 'text-text hover:bg-neutral-light'
-                                                                                    }`}
-                                                                                >
-                                                                                    <div className="flex items-center gap-2">
-                                                                                        <span className="w-5 text-center font-mono font-bold text-muted">
-                                                                                            {op.symbol}
-                                                                                        </span>
-                                                                                        <span>{op.label}</span>
-                                                                                    </div>
-                                                                                    {currentOp === op.id && (
-                                                                                        <Check size={11} />
-                                                                                    )}
-                                                                                </button>
-                                                                            ))}
-                                                                        </div>
-                                                                    </div>
-                                                                )}
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                )}
-
-                                                {/* 3. Column Options Menu Button (⋮) */}
-                                                <div className="relative">
+                                            {/* Right: Three-Dot Column Options Menu (⋮) */}
+                                            {!isActionCol && (
+                                                <div className="relative shrink-0">
                                                     <button
                                                         type="button"
                                                         onClick={(e) => {
                                                             e.stopPropagation()
                                                             setActiveMenuColId(
-                                                                activeMenuColId === col.id ? null : col.id
+                                                                activeMenuColId === col.id ? null : col.id,
                                                             )
-                                                            setActiveFilterPopupColId(null)
                                                         }}
-                                                        className={`rounded p-0.5 transition hover:bg-[#c9dbe9] ${
+                                                        className={`rounded p-0.5 transition hover:bg-[#c9dbe9] cursor-pointer ${
                                                             activeMenuColId === col.id
                                                                 ? 'text-[#133d6b] bg-[#c9dbe9]'
-                                                                : 'hover:text-[#133d6b]'
+                                                                : 'text-[#55718f] hover:text-[#133d6b]'
                                                         }`}
                                                         title="Column options"
                                                         aria-label="Column options"
@@ -1034,11 +819,12 @@ export default function MuiReactTable<T>({
                                                         <MoreVertical size={13} />
                                                     </button>
 
-                                                    {/* Column Actions Dropdown (⋮) */}
                                                     {activeMenuColId === col.id && (
                                                         <div
                                                             onClick={(e) => e.stopPropagation()}
-                                                            className="absolute left-0 top-full z-50 mt-1 w-48 rounded-xl border border-border bg-surface p-1.5 shadow-xl animate-in fade-in zoom-in-95 text-left font-normal"
+                                                            className={`absolute ${
+                                                                isRightEdgeCol ? 'right-0' : 'left-0'
+                                                            } top-full z-50 mt-1 w-44 rounded-xl border border-border bg-surface p-1.5 shadow-xl animate-in fade-in zoom-in-95 text-left font-normal`}
                                                         >
                                                             {canSort && (
                                                                 <>
@@ -1048,7 +834,7 @@ export default function MuiReactTable<T>({
                                                                             handleSort(col.id, 'asc')
                                                                             setActiveMenuColId(null)
                                                                         }}
-                                                                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-text transition hover:bg-neutral-light"
+                                                                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-text transition hover:bg-neutral-light cursor-pointer"
                                                                     >
                                                                         <ArrowUp size={13} className="text-muted" />
                                                                         <span>Sort ascending</span>
@@ -1059,7 +845,7 @@ export default function MuiReactTable<T>({
                                                                             handleSort(col.id, 'desc')
                                                                             setActiveMenuColId(null)
                                                                         }}
-                                                                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-text transition hover:bg-neutral-light"
+                                                                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-text transition hover:bg-neutral-light cursor-pointer"
                                                                     >
                                                                         <ArrowDown size={13} className="text-muted" />
                                                                         <span>Sort descending</span>
@@ -1071,7 +857,7 @@ export default function MuiReactTable<T>({
                                                                                 clearSort()
                                                                                 setActiveMenuColId(null)
                                                                             }}
-                                                                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-muted transition hover:bg-neutral-light hover:text-text"
+                                                                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-muted transition hover:bg-neutral-light hover:text-text cursor-pointer"
                                                                         >
                                                                             <RotateCcw size={13} />
                                                                             <span>Clear sort</span>
@@ -1081,23 +867,6 @@ export default function MuiReactTable<T>({
                                                                 </>
                                                             )}
 
-                                                            {/* Filter row toggle */}
-                                                            {canFilter && (
-                                                                <button
-                                                                    type="button"
-                                                                    onClick={() => {
-                                                                        setShowColumnFilters(true)
-                                                                        setActiveFilterPopupColId(col.id)
-                                                                        setActiveMenuColId(null)
-                                                                    }}
-                                                                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-text transition hover:bg-neutral-light"
-                                                                >
-                                                                    <Filter size={13} className="text-muted" />
-                                                                    <span>Filter by {col.header}</span>
-                                                                </button>
-                                                            )}
-
-                                                            {/* Hide column */}
                                                             {enableColumnVisibility && (
                                                                 <button
                                                                     type="button"
@@ -1108,14 +877,13 @@ export default function MuiReactTable<T>({
                                                                         }))
                                                                         setActiveMenuColId(null)
                                                                     }}
-                                                                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-text transition hover:bg-neutral-light"
+                                                                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-text transition hover:bg-neutral-light cursor-pointer"
                                                                 >
                                                                     <EyeOff size={13} className="text-muted" />
                                                                     <span>Hide column</span>
                                                                 </button>
                                                             )}
 
-                                                            {/* Clear Filter */}
                                                             {isFiltered && (
                                                                 <button
                                                                     type="button"
@@ -1126,16 +894,16 @@ export default function MuiReactTable<T>({
                                                                         }))
                                                                         setActiveMenuColId(null)
                                                                     }}
-                                                                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-danger transition hover:bg-danger-light"
+                                                                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-danger transition hover:bg-danger-light cursor-pointer"
                                                                 >
                                                                     <X size={13} />
-                                                                    <span>Clear filter</span>
+                                                                    <span>Clear search</span>
                                                                 </button>
                                                             )}
                                                         </div>
                                                     )}
                                                 </div>
-                                            </div>
+                                            )}
                                         </div>
 
                                         {/* Column Resizing Handle */}
@@ -1151,20 +919,20 @@ export default function MuiReactTable<T>({
                             })}
                         </tr>
 
-                        {/* Column Filters Input Row (when toggled via toolbar Filter icon) */}
-                        {enableColumnFilters && showColumnFilters && (
+                        {/* Per-Column Search Inputs Row (Always visible directly below headers) */}
+                        {enableColumnFilters && (
                             <tr className="border-b border-[#c4d4e6] bg-[#edf3f8] text-xs">
                                 {hasSubRows && <td className="border-r border-[#c4d4e6] px-2 py-2 text-center" />}
                                 {displayedColumns.map((col) => {
-                                    const canFilter = col.enableFiltering !== false
+                                    const isActionCol = col.id === 'actions' || col.id === 'action'
+                                    const canFilter =
+                                        col.enableFiltering !== undefined ? col.enableFiltering : !isActionCol
                                     const filterVal = columnFilters[col.id] || ''
-                                    const op = columnOperators[col.id] || 'contains'
-                                    const opSymbol = FILTER_OPERATORS.find((o) => o.id === op)?.symbol || '='
 
                                     return (
                                         <td
                                             key={`filter-${col.id}`}
-                                            className="border-r border-[#c4d4e6] last:border-r-0 px-2.5 py-1.5"
+                                            className="border-r border-[#c4d4e6] last:border-r-0 px-3 py-1.5"
                                         >
                                             {canFilter ? (
                                                 col.filterType === 'select' ? (
@@ -1177,8 +945,8 @@ export default function MuiReactTable<T>({
                                                             }))
                                                             setPage(1)
                                                         }}
-                                                        aria-label={`Filter by ${col.header}`}
-                                                        className="w-full rounded border border-border bg-surface px-2 py-1 text-xs font-medium text-text outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
+                                                        aria-label={`Search ${col.header}`}
+                                                        className="w-full rounded-md border border-border bg-surface px-2 py-1 text-xs font-medium text-text outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 cursor-pointer"
                                                     >
                                                         <option value="">All</option>
                                                         {(derivedFilterOptions[col.id] || []).map((opt) => (
@@ -1189,22 +957,23 @@ export default function MuiReactTable<T>({
                                                     </select>
                                                 ) : (
                                                     <div className="relative flex items-center">
-                                                        <span className="pointer-events-none absolute left-2 font-mono text-[10px] font-bold text-muted">
-                                                            {opSymbol}
-                                                        </span>
+                                                        <Search
+                                                            size={11}
+                                                            className="pointer-events-none absolute left-2 text-muted/70"
+                                                        />
                                                         <input
                                                             type="text"
                                                             value={filterVal}
                                                             onChange={(e) => {
                                                                 setColumnFilters((prev) => ({
-                                                                  ...prev,
-                                                                  [col.id]: e.target.value,
+                                                                    ...prev,
+                                                                    [col.id]: e.target.value,
                                                                 }))
                                                                 setPage(1)
                                                             }}
-                                                            placeholder={`Filter ${col.header}...`}
-                                                            aria-label={`Filter ${col.header}`}
-                                                            className="w-full rounded border border-border bg-surface py-1 pl-6 pr-6 text-xs text-text placeholder:text-muted/60 outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
+                                                            placeholder={`Search ${col.header}...`}
+                                                            aria-label={`Search ${col.header}`}
+                                                            className="w-full rounded-md border border-border bg-surface py-1 pl-6 pr-6 text-xs text-text placeholder:text-muted/65 outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
                                                         />
                                                         {filterVal && (
                                                             <button
@@ -1216,8 +985,8 @@ export default function MuiReactTable<T>({
                                                                     }))
                                                                     setPage(1)
                                                                 }}
-                                                                className="absolute right-1.5 text-muted hover:text-text"
-                                                                title="Clear"
+                                                                className="absolute right-1.5 text-muted hover:text-text cursor-pointer"
+                                                                title="Clear search"
                                                             >
                                                                 <X size={11} />
                                                             </button>
@@ -1253,7 +1022,6 @@ export default function MuiReactTable<T>({
                                             onRowClick ? 'cursor-pointer' : ''
                                         } ${isExpanded ? 'bg-surface-hover/70' : ''}`}
                                     >
-                                        {/* Expand row chevron */}
                                         {hasSubRows && (
                                             <td className="w-10 px-2 text-center border-r border-border/40">
                                                 {canExpand ? (
@@ -1264,7 +1032,7 @@ export default function MuiReactTable<T>({
                                                             toggleExpand()
                                                         }}
                                                         aria-label={isExpanded ? 'Collapse row' : 'Expand row'}
-                                                        className="rounded-md p-1 text-muted transition hover:bg-neutral-light hover:text-text"
+                                                        className="rounded-md p-1 text-muted transition hover:bg-neutral-light hover:text-text cursor-pointer"
                                                     >
                                                         {isExpanded ? (
                                                             <ChevronDown size={15} />
@@ -1276,15 +1044,14 @@ export default function MuiReactTable<T>({
                                             </td>
                                         )}
 
-                                        {/* Table Data Cells */}
                                         {displayedColumns.map((col) => {
                                             const val = getRowValue(row, col)
                                             const alignClass =
                                                 col.align === 'right'
                                                     ? 'text-right'
                                                     : col.align === 'center'
-                                                    ? 'text-center'
-                                                    : 'text-left'
+                                                      ? 'text-center'
+                                                      : 'text-left'
 
                                             return (
                                                 <td
@@ -1299,7 +1066,6 @@ export default function MuiReactTable<T>({
                                         })}
                                     </tr>
 
-                                    {/* Sub-row */}
                                     {hasSubRows && isExpanded && (
                                         <tr className="border-b border-border/80 bg-neutral-light/25">
                                             <td colSpan={totalColSpan} className="p-0">
@@ -1321,17 +1087,17 @@ export default function MuiReactTable<T>({
                                         </div>
                                         <p className="mt-3 text-sm font-bold text-text">{emptyMessage}</p>
                                         <p className="mt-1 text-xs text-muted">{emptySubMessage}</p>
-                                        {(globalFilter || activeFilterCount > 0 || sortColumn) && (
+                                        {(activeFilterCount > 0 || sortColumn) && (
                                             <button
                                                 type="button"
                                                 onClick={() => {
                                                     handleResetFilters()
                                                     clearSort()
                                                 }}
-                                                className="mt-3.5 inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover"
+                                                className="mt-3.5 inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover cursor-pointer"
                                             >
                                                 <RotateCcw size={12} />
-                                                <span>Reset all filters</span>
+                                                <span>Reset all searches</span>
                                             </button>
                                         )}
                                     </div>
@@ -1343,11 +1109,10 @@ export default function MuiReactTable<T>({
             </div>
 
             {/* ------------------------------------------------------------------ */}
-            {/* Pagination Footer (MUI TablePagination Style)                      */}
+            {/* Pagination Footer                                                  */}
             {/* ------------------------------------------------------------------ */}
             {enablePagination && (
                 <div className="flex flex-col gap-3 border-t border-border/70 px-4 py-3 text-xs text-muted sm:flex-row sm:items-center sm:justify-between">
-                    {/* Rows per page selector & status */}
                     <div className="flex flex-wrap items-center gap-3">
                         <span className="tabular-nums">
                             {totalCount === 0
@@ -1364,7 +1129,7 @@ export default function MuiReactTable<T>({
                                     setPage(1)
                                 }}
                                 aria-label="Rows per page"
-                                className="rounded-md border border-border bg-surface px-2 py-1 text-xs font-semibold text-text outline-none focus:border-primary"
+                                className="rounded-md border border-border bg-surface px-2 py-1 text-xs font-semibold text-text outline-none focus:border-primary cursor-pointer"
                             >
                                 {pageSizeOptions.map((sz) => (
                                     <option key={sz} value={sz}>
@@ -1375,7 +1140,6 @@ export default function MuiReactTable<T>({
                         </div>
                     </div>
 
-                    {/* Page Navigation Controls */}
                     <div className="flex items-center gap-1">
                         <button
                             type="button"
@@ -1383,7 +1147,7 @@ export default function MuiReactTable<T>({
                             onClick={() => setPage(1)}
                             aria-label="First page"
                             title="First page"
-                            className="rounded-lg border border-border p-1.5 text-text transition hover:bg-neutral-light disabled:opacity-30 disabled:hover:bg-transparent"
+                            className="rounded-lg border border-border p-1.5 text-text transition hover:bg-neutral-light disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent cursor-pointer"
                         >
                             <ChevronsLeft size={14} />
                         </button>
@@ -1393,7 +1157,7 @@ export default function MuiReactTable<T>({
                             onClick={() => setPage(safePage - 1)}
                             aria-label="Previous page"
                             title="Previous page"
-                            className="rounded-lg border border-border p-1.5 text-text transition hover:bg-neutral-light disabled:opacity-30 disabled:hover:bg-transparent"
+                            className="rounded-lg border border-border p-1.5 text-text transition hover:bg-neutral-light disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent cursor-pointer"
                         >
                             <ChevronLeft size={14} />
                         </button>
@@ -1408,7 +1172,7 @@ export default function MuiReactTable<T>({
                             onClick={() => setPage(safePage + 1)}
                             aria-label="Next page"
                             title="Next page"
-                            className="rounded-lg border border-border p-1.5 text-text transition hover:bg-neutral-light disabled:opacity-30 disabled:hover:bg-transparent"
+                            className="rounded-lg border border-border p-1.5 text-text transition hover:bg-neutral-light disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent cursor-pointer"
                         >
                             <ChevronRight size={14} />
                         </button>
@@ -1418,7 +1182,7 @@ export default function MuiReactTable<T>({
                             onClick={() => setPage(pageCount)}
                             aria-label="Last page"
                             title="Last page"
-                            className="rounded-lg border border-border p-1.5 text-text transition hover:bg-neutral-light disabled:opacity-30 disabled:hover:bg-transparent"
+                            className="rounded-lg border border-border p-1.5 text-text transition hover:bg-neutral-light disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent cursor-pointer"
                         >
                             <ChevronsRight size={14} />
                         </button>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { PageHeader } from '../context/PageHeaderContext'
 import {
     ArrowLeft,
     BadgeCheck,
@@ -14,6 +15,9 @@ import {
     Plus,
     ShieldCheck,
     User,
+    UserCheck,
+    Users,
+    Wrench,
     X,
     XCircle,
 } from 'lucide-react'
@@ -109,7 +113,6 @@ export const technicianCountFor = (ownerId: number | string, techList: Technicia
     techList.filter((t) => String(t.ownerId) === String(ownerId)).length
 
 type Filter = 'all' | 'approved' | 'pending' | 'rejected'
-type View = 'list' | 'add'
 
 function NameStatusIcon({
     status,
@@ -145,6 +148,57 @@ function NameStatusIcon({
 const specializationColor = (_spec: Specialization) => {
     return 'bg-neutral-light text-text ring-border'
 }
+function formatIndianPhone(raw: string | null | undefined): string {
+    if (!raw) return ''
+    const digits = raw.replace(/\D/g, '')
+    const tenDigits = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits
+    return tenDigits ? `+91 ${tenDigits}` : raw
+}
+
+function normalizeLocationLabel(value: string | null | undefined): string {
+    if (!value) return ''
+    return value
+        .trim()
+        .replace(/\bdgl\b/gi, 'Dindigul')
+        .replace(/\btamilnadu\b/gi, 'Tamil Nadu')
+        .replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+function formatCleanValue(value: string | null | undefined, fallback = 'Not provided'): string {
+    if (!value) return fallback
+    const trimmed = value.trim()
+    if (!trimmed) return fallback
+
+    // Matches repeated characters like "ggggggggg", "nnnnnnnnnn", "aaaa"
+    if (/^(.)\1{3,}$/i.test(trimmed)) return fallback
+
+    // Matches keyboard-smash / dummy test inputs like "wsasa", "asdf", "test"
+    if (/^(asdf|qwer|zxcv|wsasa|test|dummy|sample|none|null|nil|n\/a|na|abc|xyz)+$/i.test(trimmed)) {
+        return fallback
+    }
+
+    return trimmed
+}
+
+function formatDisplayDate(dateStr: string | null | undefined): string {
+    if (!dateStr) return 'Not provided'
+    const parsed = new Date(dateStr)
+    if (Number.isNaN(parsed.getTime())) return dateStr
+    return parsed.toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+    })
+}
+
+function formatAddressLine(parts: Array<string | null | undefined>): string {
+    const joined = parts
+        .map((p) => normalizeLocationLabel(p))
+        .filter(Boolean)
+        .join(', ')
+    if (!joined) return 'Not provided'
+    return joined.replace(/,\s*/g, ', ')
+}
 
 export default function TechnicianList({
     owner: _owner,
@@ -158,9 +212,11 @@ export default function TechnicianList({
     isSuperAdminView?: boolean
 } = {}) {
     const location = useLocation()
+    const navigate = useNavigate()
     const isSuperAdmin = isSuperAdminView ?? location.pathname.includes('super-admin')
+    const baseRoute = isSuperAdmin ? '/super-admin/technicians' : '/technician'
+    const isAddView = location.pathname.endsWith('/new')
     const [filter, setFilter] = useState<Filter>('all')
-    const [view, setView] = useState<View>('list')
     const [notice, setNotice] = useState<string | null>(null)
     const [inspectTech, setInspectTech] = useState<Technician | null>(null)
     const [version, setVersion] = useState(0)
@@ -331,7 +387,7 @@ export default function TechnicianList({
         setApiTechnicians((prev) => [created, ...prev])
         technicians.unshift(created)
         setVersion((v) => v + 1)
-        setView('list')
+        navigate(baseRoute)
         setFilter('all')
         setNotice(
             `${created.fullName} was added successfully with employee code: ${created.employeeCode || 'TECH'}.`,
@@ -353,6 +409,8 @@ export default function TechnicianList({
             approved: list.filter((t) => t.verificationStatus === 'approved').length,
             pending: list.filter((t) => t.verificationStatus === 'pending').length,
             rejected: list.filter((t) => t.verificationStatus === 'rejected').length,
+            available: list.filter((t) => t.isActive && t.isAvailable).length,
+            onJob: list.filter((t) => t.isActive && !t.isAvailable).length,
         }),
         [list],
     )
@@ -385,45 +443,34 @@ export default function TechnicianList({
                     t.phone.includes(val) ||
                     Boolean(t.employeeCode?.toLowerCase().includes(val.toLowerCase())),
                 cell: ({ row }) => (
-                    <div className="flex items-center gap-2.5">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-light text-xs font-bold text-primary ring-1 ring-primary/20">
-                            {row.fullName.slice(0, 2).toUpperCase()}
-                        </div>
-                        <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                                <button
-                                    type="button"
-                                    onClick={(e) => {
-                                        e.stopPropagation()
-                                        setInspectTech(row)
-                                    }}
-                                    className="truncate text-left font-bold text-text underline-offset-2 hover:text-primary hover:underline focus-visible:outline-none"
-                                    title="Click to view complete technician profile"
-                                >
-                                    {row.fullName}
-                                </button>
-                                {row.employeeCode && (
-                                    <span className="rounded bg-neutral-light px-1.5 py-0.2 text-[10px] font-mono font-bold text-muted">
-                                        {row.employeeCode}
-                                    </span>
-                                )}
-                                <NameStatusIcon status={row.verificationStatus} verifiedAt={row.verifiedAt} />
-                                {!row.isActive && (
-                                    <span className="rounded bg-neutral-light px-1.5 py-0.5 text-[10px] font-semibold text-muted">
-                                        Inactive
-                                    </span>
-                                )}
-                            </div>
-                            <p className="truncate text-[11px] tabular-nums text-muted">
-                                @{row.username} · +91 {row.phone}
-                            </p>
-                            {row.ownerName && (
-                                <p className="mt-1 flex items-center gap-1 truncate text-[11px] text-muted" title={`Owner: ${row.ownerName}`}>
-                                    <Building2 size={11} className="text-primary shrink-0" />
-                                    <span>Owner: <strong className="font-semibold text-text">{row.ownerName}</strong></span>
-                                </p>
+                    <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                            <button
+                                type="button"
+                                onClick={(e) => {
+                                    e.stopPropagation()
+                                    setInspectTech(row)
+                                }}
+                                className="truncate text-left font-bold text-text underline-offset-2 hover:text-primary hover:underline focus-visible:outline-none cursor-pointer"
+                                title="Click to view complete technician profile"
+                            >
+                                {row.fullName}
+                            </button>
+                            {row.employeeCode && (
+                                <span className="rounded bg-neutral-light px-1.5 py-0.2 text-[10px] font-mono font-bold text-muted">
+                                    {row.employeeCode}
+                                </span>
+                            )}
+                            <NameStatusIcon status={row.verificationStatus} verifiedAt={row.verifiedAt} />
+                            {!row.isActive && (
+                                <span className="rounded bg-neutral-light px-1.5 py-0.5 text-[10px] font-semibold text-muted">
+                                    Inactive
+                                </span>
                             )}
                         </div>
+                        <p className="truncate text-[11px] tabular-nums text-muted">
+                            @{row.username} · {formatIndianPhone(row.phone)}
+                        </p>
                     </div>
                 ),
             },
@@ -438,29 +485,44 @@ export default function TechnicianList({
                     const s = `${t.ownerName ?? ''} ${t.ownerEmail ?? ''} ${t.ownerPhone ?? ''}`.toLowerCase()
                     return s.includes(val.toLowerCase())
                 },
-                cell: ({ row }) => (
-                    <div className="max-w-[190px]">
-                        <div className="flex items-center gap-1.5">
-                            <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary-light text-primary ring-1 ring-primary/20">
-                                <Building2 size={12} />
+                cell: ({ row }) => {
+                    const contactLine = [
+                        formatIndianPhone(row.ownerPhone),
+                        row.ownerEmail,
+                    ]
+                        .filter(Boolean)
+                        .join(' · ')
+
+                    return (
+                        <div className="max-w-[190px]">
+                            <div className="flex items-center gap-1.5">
+                                <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-primary-light text-primary ring-1 ring-primary/20">
+                                    <Building2 size={12} />
+                                </div>
+                                <span
+                                    className="truncate text-xs font-bold text-text"
+                                    title={row.ownerName || '—'}
+                                >
+                                    {row.ownerName || '—'}
+                                </span>
                             </div>
-                            <span className="truncate text-xs font-bold text-text" title={row.ownerName || '—'}>
-                                {row.ownerName || '—'}
-                            </span>
+                            {contactLine && (
+                                <p
+                                    className="mt-0.5 truncate text-[10px] font-medium tabular-nums text-muted"
+                                    title={contactLine}
+                                >
+                                    {contactLine}
+                                </p>
+                            )}
                         </div>
-                        {(row.ownerPhone || row.ownerEmail) && (
-                            <p className="mt-0.5 truncate text-[10px] text-muted font-medium" title={[row.ownerPhone ? `+91 ${row.ownerPhone}` : null, row.ownerEmail].filter(Boolean).join(' · ')}>
-                                {[row.ownerPhone ? `+91 ${row.ownerPhone}` : null, row.ownerEmail].filter(Boolean).join(' · ')}
-                            </p>
-                        )}
-                    </div>
-                ),
+                    )
+                },
             },
             {
                 id: 'specializations',
                 header: 'Specialization',
                 accessorFn: (t) => t.specializations.join(', '),
-                enableSorting: false,
+                enableSorting: true,
                 enableFiltering: true,
                 filterType: 'text',
                 filterFn: (t, val) =>
@@ -535,7 +597,7 @@ export default function TechnicianList({
                     <div className="max-w-[200px]">
                         <p className="flex items-center gap-1 text-xs font-semibold text-text">
                             <MapPin size={12} className="text-muted shrink-0" />
-                            <span>{[row.city, row.state].filter(Boolean).join(', ') || '—'}</span>
+                            <span>{[normalizeLocationLabel(row.city), normalizeLocationLabel(row.state)].filter(Boolean).join(', ') || '—'}</span>
                         </p>
                         {(row.preferredWorkingArea || row.residentialAddress) && (
                             <p className="truncate text-[11px] text-muted" title={row.preferredWorkingArea || row.residentialAddress || ''}>
@@ -583,6 +645,9 @@ export default function TechnicianList({
                 id: 'actions',
                 header: 'Actions',
                 align: 'center',
+                enableSorting: false, 
+                enableFiltering: false, 
+                enableHiding: false,
                 cell: ({ row }) => {
                     const isLoading = actionLoadingId === String(row.id)
                     const isPending = row.verificationStatus === 'pending'
@@ -642,69 +707,75 @@ export default function TechnicianList({
         return cols
     }, [isSuperAdmin, actionLoadingId])
 
-    if (view === 'add') {
+
+
+    const headerBadge = useMemo(
+        () =>
+            isSuperAdmin ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-bold text-primary ring-1 ring-primary/20">
+                    <ShieldCheck size={12} />
+                    Super Admin Directory
+                </span>
+            ) : undefined,
+        [isSuperAdmin],
+    )
+
+    const headerActions = useMemo(
+        () =>
+            canAdd ? (
+                <button
+                    type="button"
+                    onClick={() => navigate(`${baseRoute}/new`)}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.98] cursor-pointer"
+                >
+                    <Plus size={15} strokeWidth={2.5} />
+                    <span>Add Technician</span>
+                </button>
+            ) : undefined,
+        [canAdd, navigate, baseRoute],
+    )
+
+    if (isAddView) {
         return (
-            <AddTechnicianPage
-                existingUsernames={allTechs.map((t) => t.username)}
-                onCancel={() => setView('list')}
-                onSave={addTechnician}
-            />
+            <>
+                <PageHeader
+                    title="Register Field Technician"
+                    subtitle="Complete user account credentials, employment details, trade skills, and service coverage."
+                />
+                <AddTechnicianPage
+                    existingUsernames={allTechs.map((t) => t.username)}
+                    onCancel={() => navigate(baseRoute)}
+                    onSave={addTechnician}
+                />
+            </>
         )
     }
 
     return (
         <div className="w-full space-y-4 sm:space-y-5">
-            {/* Breadcrumb + Header */}
-            <div>
-                {onBack && (
-                    <nav className="mb-2 flex items-center gap-1.5 text-xs text-muted" aria-label="Breadcrumb">
-                        <button
-                            type="button"
-                            onClick={onBack}
-                            className="inline-flex items-center gap-1 rounded-md font-semibold text-muted transition hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
-                        >
-                            <ArrowLeft size={13} />
-                            Back
-                        </button>
-                    </nav>
-                )}
+            <PageHeader
+                title={isSuperAdmin ? 'Super Admin Technicians' : 'Field Technicians'}
+                subtitle={
+                    isSuperAdmin
+                        ? 'System-wide directory of all field technicians across all owners and organizations.'
+                        : 'Registered field service technicians, trade specializations, and availability.'
+                }
+                badge={headerBadge}
+                actions={headerActions}
+            />
 
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex items-center gap-2.5">
-                        {/* <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-light text-primary ring-1 ring-primary/20">
-                            <Wrench size={20} strokeWidth={2.4} />
-                        </div> */}
-                        <div>
-                            <div className="flex items-center gap-2">
-                                <h1 className="text-xl font-extrabold tracking-tight text-text sm:text-2xl">
-                                    {isSuperAdmin ? 'Technicians (Super Admin)' : 'Field Technicians'}
-                                </h1>
-                                {isSuperAdmin && (
-                                    <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-bold text-primary ring-1 ring-primary/20">
-                                        <ShieldCheck size={12} />
-                                        Super Admin Directory
-                                    </span>
-                                )}
-                            </div>
-                            <p className="text-xs text-muted">
-                                {isSuperAdmin
-                                    ? 'System-wide directory of all field technicians across all owners and organizations.'
-                                    : 'Registered field service technicians, trade specializations, and availability.'}
-                            </p>
-                        </div>
-                    </div>
-                    {canAdd && (
-                        <button
-                            type="button"
-                            onClick={() => setView('add')}
-                            className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.98]"
-                        >
-                            <Plus size={15} strokeWidth={2.5} />
-                            <span>Add Technician</span>
-                        </button>
-                    )}
-                </div>
-            </div>
+            {onBack && (
+                <nav className="flex items-center gap-1.5 text-xs text-muted" aria-label="Breadcrumb">
+                    <button
+                        type="button"
+                        onClick={onBack}
+                        className="inline-flex items-center gap-1 rounded-md font-semibold text-muted transition hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+                    >
+                        <ArrowLeft size={13} />
+                        Back
+                    </button>
+                </nav>
+            )}
 
             {notice && (
                 <div
@@ -715,6 +786,71 @@ export default function TechnicianList({
                     <span>{notice}</span>
                 </div>
             )}
+            
+            {/* 4 KPI Summary Cards */}
+            <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
+                <div
+                    onClick={() => setFilter('all')}
+                    className="rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-primary/30 transition-all cursor-pointer"
+                >
+                    <div className="flex items-center justify-between">
+                        <div>
+                            <p className="text-xs font-semibold text-muted">Total Technicians</p>
+                            <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-text">
+                                {counts.all}
+                            </p>
+                        </div>
+                        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary-light text-primary ring-1 ring-primary/20">
+                            <Users size={22} />
+                        </div>
+                    </div>
+                </div>
+
+                <div className="rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-success/30 transition-all">
+                    <div className="flex items-center justify-between">
+                        <div>
+                            <p className="text-xs font-semibold text-muted">Available</p>
+                            <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-success">
+                                {counts.available}
+                            </p>
+                        </div>
+                        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-success-light text-success ring-1 ring-success/20">
+                            <UserCheck size={22} />
+                        </div>
+                    </div>
+                </div>
+
+                <div className="rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-blue-300 transition-all">
+                    <div className="flex items-center justify-between">
+                        <div>
+                            <p className="text-xs font-semibold text-muted">On a Job</p>
+                            <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-blue-600">
+                                {counts.onJob}
+                            </p>
+                        </div>
+                        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 ring-1 ring-blue-200">
+                            <Wrench size={22} />
+                        </div>
+                    </div>
+                </div>
+
+                <div
+                    onClick={() => setFilter('pending')}
+                    className="rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-amber-300 transition-all cursor-pointer"
+                >
+                    <div className="flex items-center justify-between">
+                        <div>
+                            <p className="text-xs font-semibold text-muted">Pending Review</p>
+                            <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-amber-600">
+                                {counts.pending}
+                            </p>
+                        </div>
+                        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-50 text-amber-600 ring-1 ring-amber-200">
+                            <Clock size={22} />
+                        </div>
+                    </div>
+                </div>
+            </section>
 
             {/* MuiReactTable Implementation */}
             <MuiReactTable<Technician>
@@ -722,6 +858,7 @@ export default function TechnicianList({
                 columns={columns}
                 getRowId={(t) => t.id}
                 onRowClick={(t) => setInspectTech(t)}
+                exportFileName={isSuperAdmin ? 'super-admin-technicians' : 'field-technicians'}
                 initialPageSize={10}
                 pageSizeOptions={[5, 10, 20, 50]}
                 topToolbarSlot={
@@ -861,49 +998,61 @@ export default function TechnicianList({
                                     <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
                                         <span className="text-[11px] font-bold uppercase text-muted">Email Address</span>
                                         <p className="mt-0.5 font-semibold text-text truncate">
-                                            {inspectTech.email || '—'}
+                                            {inspectTech.email || 'Not provided'}
                                         </p>
                                     </div>
 
                                     <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
                                         <span className="text-[11px] font-bold uppercase text-muted">Mobile Number</span>
                                         <p className="mt-0.5 font-bold tabular-nums text-text">
-                                            +91 {inspectTech.phone}
+                                            {formatIndianPhone(inspectTech.phone) || 'Not provided'}
                                         </p>
                                     </div>
 
                                     <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
                                         <span className="text-[11px] font-bold uppercase text-muted">Date of Birth & Gender</span>
                                         <p className="mt-0.5 font-semibold text-text">
-                                            {inspectTech.dateOfBirth || '—'} · {inspectTech.gender || 'Not specified'}
+                                            {inspectTech.dateOfBirth ? formatDisplayDate(inspectTech.dateOfBirth) : 'Not provided'}
+                                            {inspectTech.gender ? ` · ${inspectTech.gender}` : ''}
                                         </p>
                                     </div>
 
                                     {inspectTech.fatherName && (
                                         <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
                                             <span className="text-[11px] font-bold uppercase text-muted">Father's Name</span>
-                                            <p className="mt-0.5 font-semibold text-text">{inspectTech.fatherName}</p>
+                                            <p className="mt-0.5 font-semibold text-text">
+                                                {formatCleanValue(inspectTech.fatherName)}
+                                            </p>
                                         </div>
                                     )}
 
                                     {inspectTech.motherName && (
                                         <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
                                             <span className="text-[11px] font-bold uppercase text-muted">Mother's Name</span>
-                                            <p className="mt-0.5 font-semibold text-text">{inspectTech.motherName}</p>
+                                            <p className="mt-0.5 font-semibold text-text">
+                                                {formatCleanValue(inspectTech.motherName)}
+                                            </p>
                                         </div>
                                     )}
 
                                     {inspectTech.maritalStatus && (
                                         <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
                                             <span className="text-[11px] font-bold uppercase text-muted">Marital Status</span>
-                                            <p className="mt-0.5 font-semibold text-text capitalize">{inspectTech.maritalStatus}</p>
+                                            <p className="mt-0.5 font-semibold text-text capitalize">
+                                                {formatCleanValue(inspectTech.maritalStatus)}
+                                            </p>
                                         </div>
                                     )}
 
                                     <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3 sm:col-span-2">
                                         <span className="text-[11px] font-bold uppercase text-muted">Address & Location</span>
                                         <p className="mt-0.5 text-xs font-semibold text-text">
-                                            {[inspectTech.residentialAddress || inspectTech.addressLine, inspectTech.city, inspectTech.state, inspectTech.pincode || inspectTech.postalCode].filter(Boolean).join(', ') || '—'}
+                                            {formatAddressLine([
+                                                inspectTech.residentialAddress || inspectTech.addressLine,
+                                                inspectTech.city,
+                                                inspectTech.state,
+                                                inspectTech.pincode || inspectTech.postalCode,
+                                            ])}
                                         </p>
                                     </div>
 
@@ -915,15 +1064,15 @@ export default function TechnicianList({
                                             <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
                                                 <p className="text-xs font-bold text-text">
                                                     {inspectTech.ownerName || `Owner #${inspectTech.ownerId}`}
-                                                    {inspectTech.ownerId && (
-                                                        <span className="ml-2 font-mono text-[10px] font-normal text-muted">
-                                                            (ID: {inspectTech.ownerId})
-                                                        </span>
-                                                    )}
                                                 </p>
                                                 {(inspectTech.ownerPhone || inspectTech.ownerEmail) && (
-                                                    <p className="text-xs text-muted font-medium">
-                                                        {[inspectTech.ownerPhone ? `+91 ${inspectTech.ownerPhone}` : null, inspectTech.ownerEmail].filter(Boolean).join(' · ')}
+                                                    <p className="text-xs text-muted font-medium tabular-nums">
+                                                        {[
+                                                            formatIndianPhone(inspectTech.ownerPhone),
+                                                            inspectTech.ownerEmail,
+                                                        ]
+                                                            .filter(Boolean)
+                                                            .join(' · ')}
                                                     </p>
                                                 )}
                                             </div>
@@ -941,29 +1090,34 @@ export default function TechnicianList({
                                     {inspectTech.employeeCode && (
                                         <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
                                             <span className="text-[11px] font-bold uppercase text-muted">Employee Code</span>
-                                            <p className="mt-0.5 font-mono font-bold text-primary">{inspectTech.employeeCode}</p>
+                                            <p className="mt-0.5 font-mono font-bold uppercase text-primary">
+                                                {inspectTech.employeeCode}
+                                            </p>
                                         </div>
                                     )}
 
                                     <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
                                         <span className="text-[11px] font-bold uppercase text-muted">Employment Type</span>
                                         <p className="mt-0.5 font-semibold text-text capitalize">
-                                            {inspectTech.employmentType || 'Permanent'}
+                                            {(inspectTech.employmentType || 'Permanent').replaceAll('_', ' ')}
                                         </p>
                                     </div>
 
                                     {inspectTech.joiningDate && (
                                         <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
                                             <span className="text-[11px] font-bold uppercase text-muted">Joining Date</span>
-                                            <p className="mt-0.5 font-semibold text-text">{inspectTech.joiningDate}</p>
+                                            <p className="mt-0.5 font-semibold text-text">
+                                                {formatDisplayDate(inspectTech.joiningDate)}
+                                            </p>
                                         </div>
                                     )}
 
                                     {typeof inspectTech.currentSalary === 'number' && (
                                         <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
                                             <span className="text-[11px] font-bold uppercase text-muted">Current Salary</span>
-                                            <p className="mt-0.5 font-bold text-text">
-                                                ₹{inspectTech.currentSalary.toLocaleString('en-IN')}{inspectTech.paymentType ? ` / ${inspectTech.paymentType}` : ''}
+                                            <p className="mt-0.5 font-bold text-text capitalize tabular-nums">
+                                                ₹{inspectTech.currentSalary.toLocaleString('en-IN')}
+                                                {inspectTech.paymentType ? ` / ${inspectTech.paymentType.replaceAll('_', ' ')}` : ''}
                                             </p>
                                         </div>
                                     )}
@@ -975,24 +1129,29 @@ export default function TechnicianList({
                                                 ? 'Not provided'
                                                 : inspectTech.experienceYears === 0
                                                     ? 'Fresher'
-                                                    : `${inspectTech.experienceYears} Years`}
+                                                    : `${inspectTech.experienceYears} ${inspectTech.experienceYears === 1 ? 'Year' : 'Years'}`}
                                         </p>
                                     </div>
 
                                     {inspectTech.previousCompanyName && (
                                         <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
                                             <span className="text-[11px] font-bold uppercase text-muted">Previous Company</span>
-                                            <p className="mt-0.5 font-semibold text-text">{inspectTech.previousCompanyName}</p>
+                                            <p className="mt-0.5 font-semibold text-text">
+                                                {formatCleanValue(inspectTech.previousCompanyName)}
+                                            </p>
                                         </div>
                                     )}
 
                                     {inspectTech.languages && inspectTech.languages.length > 0 && (
                                         <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3 sm:col-span-2">
                                             <span className="text-[11px] font-bold uppercase text-muted">Languages Known</span>
-                                            <div className="mt-1 flex flex-wrap gap-1.5">
+                                            <div className="mt-1.5 flex flex-wrap gap-1.5">
                                                 {inspectTech.languages.map((l) => (
-                                                    <span key={l.name} className="inline-flex rounded-md bg-neutral-light px-2 py-0.5 text-xs font-semibold text-text">
-                                                        {l.name} <span className="text-muted font-normal ml-1">({l.proficiency})</span>
+                                                    <span key={l.name} className="inline-flex rounded-md bg-neutral-light px-2.5 py-0.5 text-xs font-semibold text-text">
+                                                        {l.name}{' '}
+                                                        <span className="ml-1 font-normal capitalize text-muted">
+                                                            ({l.proficiency})
+                                                        </span>
                                                     </span>
                                                 ))}
                                             </div>

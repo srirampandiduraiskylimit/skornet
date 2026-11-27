@@ -17,7 +17,7 @@ interface PageHeaderContextValue {
     header: PageHeaderConfig
     setHeader: (config: PageHeaderConfig) => void
 }
-
+// ui fixesx
 const PageHeaderContext = createContext<PageHeaderContextValue>({
     header: {},
     setHeader: () => {},

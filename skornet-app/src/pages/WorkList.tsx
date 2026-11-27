@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import type { FormEvent } from 'react'
+import { PageHeader } from '../context/PageHeaderContext'
 import {
     AlertTriangle,
     ArrowRightLeft,
     Briefcase,
     CalendarDays,
+    Check,
     CheckCircle2,
     Clock,
+    Copy,
     Edit2,
     Eye,
     Mail,
@@ -36,7 +40,6 @@ import type { JobResponse, Technician, UpdateJobPayload } from '../types/work.ty
 import AddWorkPage from './AddWorkPage'
 
 type StatusFilter = 'all' | 'open' | 'in_progress' | 'completed' | 'cancelled'
-type PageView = 'list' | 'add'
 
 function formatDate(date: string | null | undefined): string {
     if (!date) return 'Not scheduled'
@@ -66,6 +69,16 @@ function priorityBadgeClass(priority: string): string {
     }
 }
 
+function formatShortJobCode(code: string | null | undefined, fallbackId: string | number): string {
+    const raw = (code || `JOB-${fallbackId}`).trim()
+    const stripped = raw.replace(/^JOB-/i, '')
+    // Shorten 36-char UUIDs (e.g. b6010408-1163-4187-9bc4-d2c05d4c8348 -> JOB-B60104)
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(stripped) || stripped.length > 14) {
+        return `JOB-${stripped.slice(0, 6).toUpperCase()}`
+    }
+    return raw
+}
+
 export default function WorkList() {
     const { user, isAdmin, isSuperAdmin } = useAuth()
     const roleName = (user?.role_name || user?.role || '').toLowerCase()
@@ -77,12 +90,22 @@ export default function WorkList() {
         roleName !== 'super_admin' &&
         roleName !== 'superadmin'
 
-    const [view, setView] = useState<PageView>('list')
     const [jobs, setJobs] = useState<JobResponse[]>([])
     const [isLoading, setIsLoading] = useState(true)
     const [error, setError] = useState('')
     const [notice, setNotice] = useState('')
     const [isBulkImportOpen, setIsBulkImportOpen] = useState(false)
+    const location = useLocation()
+    const navigate = useNavigate()
+    const isAddView = location.pathname.endsWith('/new')
+    const [copiedCodeId, setCopiedCodeId] = useState<string | null>(null)
+
+    const handleCopyJobCode = (e: React.MouseEvent, id: string, fullCode: string) => {
+        e.stopPropagation()
+        void navigator.clipboard?.writeText(fullCode)
+        setCopiedCodeId(id)
+        setTimeout(() => setCopiedCodeId((prev) => (prev === id ? null : prev)), 1800)
+    }
 
     // Status tab filter
     const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
@@ -344,29 +367,45 @@ export default function WorkList() {
                 filterFn: (j, val) =>
                     (j.job_number || '').toLowerCase().includes(val.toLowerCase()) ||
                     Boolean(j.customer_code?.toLowerCase().includes(val.toLowerCase())),
-                cell: ({ row }) => (
-                    <div className="flex items-center gap-2.5">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 font-black text-primary text-xs ring-1 ring-primary/20">
-                            {(row.job_number || 'JOB').slice(0, 3)}
-                        </div>
+                cell: ({ row }) => {
+                    const fullCode = row.job_number || `JOB-${row.id}`
+                    const shortCode = formatShortJobCode(row.job_number, row.id)
+                    const rowKey = String(row.id)
+                    const isCopied = copiedCodeId === rowKey
+
+                    return (
                         <div className="min-w-0">
-                            <button
-                                type="button"
-                                onClick={(e) => {
-                                    e.stopPropagation()
-                                    setSelectedJob(row)
-                                }}
-                                className="truncate text-left font-bold text-primary hover:underline focus-visible:outline-none"
-                                title="Click to view work order details"
-                            >
-                                {row.job_number || `JOB-${row.id}`}
-                            </button>
+                            <div className="flex items-center gap-1">
+                                <button
+                                    type="button"
+                                    onClick={(e) => {
+                                        e.stopPropagation()
+                                        setSelectedJob(row)
+                                    }}
+                                    className="font-mono text-xs font-bold text-primary hover:underline focus-visible:outline-none cursor-pointer"
+                                    title={`Full ID: ${fullCode} (Click to view details)`}
+                                >
+                                    {shortCode}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={(e) => handleCopyJobCode(e, rowKey, fullCode)}
+                                    title={isCopied ? 'Copied!' : `Copy full ID (${fullCode})`}
+                                    className="rounded p-0.5 text-muted hover:bg-neutral-light hover:text-text transition cursor-pointer"
+                                >
+                                    {isCopied ? (
+                                        <Check size={11} className="text-success" />
+                                    ) : (
+                                        <Copy size={11} />
+                                    )}
+                                </button>
+                            </div>
                             <p className="truncate text-[10px] text-muted">
                                 {row.customer_code ? `Ref: ${row.customer_code}` : 'Standard Job'}
                             </p>
                         </div>
-                    </div>
-                ),
+                    )
+                },
             },
             {
                 id: 'customer',
@@ -439,16 +478,30 @@ export default function WorkList() {
                     const cityState = [row.customer_city, row.customer_state].filter(Boolean).join(', ')
                     const pin = row.customer_postal_code
                     const address = row.customer_address || row.site_address
+
+                    if (!cityState && !pin && !address) {
+                        return <span className="text-xs text-muted">—</span>
+                    }
+
                     return (
-                        <div className="max-w-[190px] text-xs">
-                            <p className="flex items-center gap-1 font-semibold text-text">
-                                <MapPin size={12} className="text-muted shrink-0" />
-                                <span className="truncate">{cityState || '—'}</span>
-                                {pin && <span className="text-muted font-normal">({pin})</span>}
-                            </p>
-                            {address && (
-                                <p className="truncate text-[11px] text-muted mt-0.5" title={address}>
-                                    {address}
+                        <div className="max-w-[200px] text-xs">
+                            {cityState || pin ? (
+                                <>
+                                    <p className="flex items-center gap-1 font-semibold text-text">
+                                        <MapPin size={12} className="text-muted shrink-0" />
+                                        <span className="truncate">{cityState}</span>
+                                        {pin && <span className="text-muted font-normal">({pin})</span>}
+                                    </p>
+                                    {address && (
+                                        <p className="truncate text-[11px] text-muted mt-0.5" title={address}>
+                                            {address}
+                                        </p>
+                                    )}
+                                </>
+                            ) : (
+                                <p className="flex items-start gap-1 text-[11px] font-medium text-text" title={address || ''}>
+                                    <MapPin size={12} className="text-muted shrink-0 mt-0.5" />
+                                    <span className="line-clamp-2">{address}</span>
                                 </p>
                             )}
                         </div>
@@ -462,24 +515,31 @@ export default function WorkList() {
                 enableSorting: true,
                 enableFiltering: true,
                 filterType: 'text',
-                cell: ({ row }) => (
-                    <div className="text-xs whitespace-nowrap">
-                        <div className="flex items-center gap-1.5 text-text font-medium text-[11px]">
-                            <CalendarDays size={12} className="text-muted shrink-0" />
-                            <span>{formatDate(row.scheduled_date)}</span>
-                            {row.scheduled_time && (
-                                <span className="text-[10px] text-muted">
-                                    • {row.scheduled_time.slice(0, 5)}
-                                </span>
-                            )}
-                        </div>
-                        {row.estimated_amount !== null && row.estimated_amount !== undefined && (
-                            <div className="mt-1 font-bold text-success text-xs">
-                                ₹{Number(row.estimated_amount).toLocaleString('en-IN')}
+                cell: ({ row }) => {
+                    const amount = Number(row.estimated_amount ?? 0)
+                    return (
+                        <div className="text-xs whitespace-nowrap">
+                            <div className="flex items-center gap-1.5 text-text font-medium text-[11px]">
+                                <CalendarDays size={12} className="text-muted shrink-0" />
+                                <span>{formatDate(row.scheduled_date)}</span>
+                                {row.scheduled_time && (
+                                    <span className="text-[10px] text-muted">
+                                        • {row.scheduled_time.slice(0, 5)}
+                                    </span>
+                                )}
                             </div>
-                        )}
-                    </div>
-                ),
+                            <div className="mt-1 text-xs">
+                                {amount > 0 ? (
+                                    <span className="font-bold text-success">
+                                        ₹{amount.toLocaleString('en-IN')}
+                                    </span>
+                                ) : (
+                                    <span className="font-medium text-muted">Unquoted</span>
+                                )}
+                            </div>
+                        </div>
+                    )
+                },
             },
             {
                 id: 'priority',
@@ -605,71 +665,76 @@ export default function WorkList() {
                 },
             },
         ]
-    }, [menuAnchor, canTransfer])
+    }, [menuAnchor, canTransfer, copiedCodeId])
 
-    if (view === 'add') {
+    const headerActions = useMemo(
+        () => (
+            <div className="flex items-center gap-2">
+                <button
+                    type="button"
+                    onClick={() => void loadJobs()}
+                    disabled={isLoading}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-border bg-surface px-3.5 py-2 text-xs font-semibold text-text hover:bg-neutral-light disabled:opacity-50 transition shadow-2xs cursor-pointer"
+                >
+                    <RefreshCw
+                        size={14}
+                        className={isLoading ? 'animate-spin text-primary' : ''}
+                    />
+                    <span className="hidden xl:inline">Refresh</span>
+                </button>
+
+                <button
+                    type="button"
+                    onClick={() => setIsBulkImportOpen(true)}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-primary/30 bg-primary/10 px-3.5 py-2 text-xs font-bold text-primary shadow-2xs transition hover:bg-primary/15 active:scale-[0.98] cursor-pointer"
+                >
+                    <UploadCloud size={15} strokeWidth={2.5} />
+                    <span className="hidden sm:inline">Bulk Import</span>
+                </button>
+
+                <button
+                    type="button"
+                    onClick={() => navigate('/work/new')}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.98] cursor-pointer"
+                >
+                    <Plus size={15} strokeWidth={2.5} />
+                    <span>Add Work Order</span>
+                </button>
+            </div>
+        ),
+        [isLoading, loadJobs, navigate],
+    )
+
+    if (isAddView) {
         return (
-            <AddWorkPage
-                onCancel={() => setView('list')}
-                onSave={() => {
-                    setView('list')
-                    setNotice('Work order created and submitted to /api/v1/jobs/ successfully!')
-                    void loadJobs()
-                }}
-                onOpenBulkImport={() => {
-                    setView('list')
-                    setIsBulkImportOpen(true)
-                }}
-            />
+            <>
+                <PageHeader
+                    title="Create New Work Order"
+                    subtitle="Create and schedule a new customer service request or field dispatch."
+                />
+                <AddWorkPage
+                    onCancel={() => navigate('/work')}
+                    onSave={() => {
+                        navigate('/work')
+                        setNotice('Work order created successfully!')
+                        void loadJobs()
+                    }}
+                    onOpenBulkImport={() => {
+                        navigate('/work')
+                        setIsBulkImportOpen(true)
+                    }}
+                />
+            </>
         )
     }
 
     return (
         <main className="w-full space-y-4 sm:space-y-5 pb-12">
-            {/* Top Header */}
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                    <h1 className="text-xl font-extrabold tracking-tight text-text sm:text-2xl">
-                        Work Orders
-                    </h1>
-                    <p className="text-xs text-muted">
-                        Live service requests, dispatch status, scheduling, and technician assignments.
-                    </p>
-                </div>
-
-                <div className="flex items-center gap-2">
-                    <button
-                        type="button"
-                        onClick={() => void loadJobs()}
-                        disabled={isLoading}
-                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-border bg-surface px-4 py-2 text-xs font-semibold text-text hover:bg-neutral-light disabled:opacity-50 transition shadow-2xs cursor-pointer"
-                    >
-                        <RefreshCw
-                            size={14}
-                            className={isLoading ? 'animate-spin text-primary' : ''}
-                        />
-                        Refresh
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => setIsBulkImportOpen(true)}
-                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-primary/30 bg-primary/10 px-4 py-2 text-xs font-bold text-primary shadow-2xs transition hover:bg-primary/15 active:scale-[0.98] cursor-pointer"
-                    >
-                        <UploadCloud size={15} strokeWidth={2.5} />
-                        <span>Bulk Import</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => setView('add')}
-                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.98] cursor-pointer"
-                    >
-                        <Plus size={15} strokeWidth={2.5} />
-                        <span>Add Work Order</span>
-                    </button>
-                </div>
-            </div>
+            <PageHeader
+                title="Work Orders"
+                subtitle="Live service requests, dispatch status, scheduling, and technician assignments."
+                actions={headerActions}
+            />
 
             {/* Notification / Toast */}
             {notice && (
@@ -783,6 +848,7 @@ export default function WorkList() {
                     columns={columns}
                     getRowId={(j) => String(j.id || j.job_number)}
                     onRowClick={(j) => setSelectedJob(j)}
+                    exportFileName="work-orders"
                     initialPageSize={10}
                     pageSizeOptions={[5, 10, 20, 50]}
                     enableGlobalFilter={true}

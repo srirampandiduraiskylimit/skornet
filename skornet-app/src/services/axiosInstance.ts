@@ -2,7 +2,7 @@ import axios from 'axios'
 import type { AxiosRequestConfig, InternalAxiosRequestConfig } from 'axios'
 
 // Ensure clean baseURL without trailing slashes
-const rawBaseUrl = (import.meta.env.VITE_API_BASE_URL as string | undefined) || 'http://127.0.0.1:8000'
+const rawBaseUrl = 'https://qaweqd67xywqyefmzbq2yelvqq0iqivd.lambda-url.ap-south-1.on.aws'
 export const API_BASE_URL = rawBaseUrl.replace(/\/+$/, '')
 
 const axiosInstance = axios.create({

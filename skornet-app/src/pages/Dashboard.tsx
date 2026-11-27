@@ -1,4 +1,5 @@
 import { useCallback, useState, useMemo, useEffect } from 'react'
+import { PageHeader } from '../context/PageHeaderContext'   
 import { useNavigate } from 'react-router-dom'
 import {
     Activity,
@@ -11,7 +12,6 @@ import {
     Clock,
     FileText,
     Layers,
-    MapPin,
     Phone,
     PieChart,
     Plus,
@@ -27,6 +27,7 @@ import { useAuth } from '../context/AuthContext'
 import { initialOwners, initials, jobCode, type Owner } from '../utils/owner.shared'
 import { getJobsService } from '../services/work.service'
 import { getTechniciansService } from '../services/technician.service'
+import { getOwnersService } from '../services/owner.service'
 import { technicians } from './TechnicianList'
 import type { Technician } from './TechnicianList'
 import AddTechnicianModal from './AddTechnicianPage'
@@ -94,7 +95,17 @@ const platformWeeklyVelocity = [
 const formatNumber = (value: number) => value.toLocaleString('en-IN')
 
 const percent = (part: number, total: number) =>
-    total === 0 ? 0 : Math.round((part / total) * 100)
+    total === 0 ? 0 : Math.min(100, Math.max(0, Math.round((part / total) * 100)))
+
+function getNiceChartMax(rawMax: number): number {
+    if (rawMax <= 0) return 20
+    if (rawMax <= 10) return 12
+    if (rawMax <= 20) return 20
+    if (rawMax <= 50) return 60
+    if (rawMax <= 100) return 100
+    const step = 50
+    return Math.ceil(rawMax / step) * step
+}
 
 /* ------------------------------------------------------------------ */
 /* Subcomponent: Compact Radial Gauge                                 */
@@ -111,9 +122,10 @@ function CompactRadialGauge({
     size?: number
     strokeWidth?: number
 }) {
+    const safePercent = Math.min(100, Math.max(0, percentValue))
     const radius = 20
     const circumference = 2 * Math.PI * radius
-    const offset = circumference - (percentValue / 100) * circumference
+    const offset = circumference - (safePercent / 100) * circumference
 
     return (
         <div
@@ -128,23 +140,25 @@ function CompactRadialGauge({
                     fill="none"
                     stroke="currentColor"
                     strokeWidth={strokeWidth}
-                    className="text-neutral-light/80"
+                    className="text-neutral-light"
                 />
-                <circle
-                    cx="24"
-                    cy="24"
-                    r={radius}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={strokeWidth}
-                    strokeDasharray={circumference}
-                    strokeDashoffset={offset}
-                    strokeLinecap="round"
-                    className={`${colorClass} transition-all duration-700 ease-out`}
-                />
+                {safePercent > 0 && (
+                    <circle
+                        cx="24"
+                        cy="24"
+                        r={radius}
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth={strokeWidth}
+                        strokeDasharray={circumference}
+                        strokeDashoffset={offset}
+                        strokeLinecap="round"
+                        className={`${colorClass} transition-all duration-700 ease-out`}
+                    />
+                )}
             </svg>
-            <span className="absolute text-[11px] font-black tracking-tight text-text">
-                {percentValue}%
+            <span className="absolute text-[11px] font-black tracking-tight text-text tabular-nums">
+                {safePercent}%
             </span>
         </div>
     )
@@ -156,7 +170,7 @@ function CompactRadialGauge({
 
 function VelocityBarChart({
     items = platformWeeklyVelocity,
-    maxVal = 180,
+    maxVal,
     title = 'Job Completion Velocity',
     subtitle = 'Daily service throughput vs active field dispatches',
 }: {
@@ -165,13 +179,32 @@ function VelocityBarChart({
     title?: string
     subtitle?: string
 }) {
-    const defaultIdx = Math.min(4, items.length - 1)
-    const [hoveredIndex, setHoveredIndex] = useState<number | null>(defaultIdx)
+    const [hoveredIndex, setHoveredIndex] = useState<number | null>(null)
 
-    const activeItem =
-        hoveredIndex !== null && items[hoveredIndex]
-            ? items[hoveredIndex]
-            : items[defaultIdx] || { day: 'Fri', completed: 0, active: 0 }
+    const computedMax = useMemo(() => {
+        if (maxVal && maxVal > 0) return getNiceChartMax(maxVal)
+        const peak = Math.max(0, ...items.map((i) => Math.max(i.completed, i.active)))
+        return getNiceChartMax(peak)
+    }, [items, maxVal])
+
+    const yTicks = useMemo(() => {
+        const step = Math.round(computedMax / 4)
+        return [computedMax, step * 3, step * 2, step, 0]
+    }, [computedMax])
+
+    const totals = useMemo(
+        () =>
+            items.reduce(
+                (acc, item) => ({
+                    completed: acc.completed + item.completed,
+                    active: acc.active + item.active,
+                }),
+                { completed: 0, active: 0 },
+            ),
+        [items],
+    )
+
+    const hoveredItem = hoveredIndex !== null ? items[hoveredIndex] ?? null : null
 
     return (
         <div className="flex h-full flex-col justify-between">
@@ -189,20 +222,26 @@ function VelocityBarChart({
                 <div className="flex items-center gap-3 text-xs">
                     <span className="flex items-center gap-1.5 text-text">
                         <span className="h-2 w-2 rounded-full bg-primary" />
-                        Completed <strong className="tabular-nums font-bold">({activeItem.completed})</strong>
+                        Completed{' '}
+                        <strong className="tabular-nums font-bold">
+                            ({hoveredItem ? `${hoveredItem.day}: ${hoveredItem.completed}` : formatNumber(totals.completed)})
+                        </strong>
                     </span>
                     <span className="flex items-center gap-1.5 text-muted">
                         <span className="h-2 w-2 rounded-full bg-secondary" />
-                        Dispatches <strong className="tabular-nums font-medium text-text">({activeItem.active})</strong>
+                        Dispatches{' '}
+                        <strong className="tabular-nums font-semibold text-text">
+                            ({hoveredItem ? hoveredItem.active : formatNumber(totals.active)})
+                        </strong>
                     </span>
                 </div>
             </div>
 
-            <div className="relative mt-4 flex h-48 w-full items-end pb-6 pt-2">
+            <div className="relative mt-6 flex h-48 w-full items-end pb-6 pt-2">
                 <div className="pointer-events-none absolute inset-x-0 bottom-6 top-2 flex flex-col justify-between">
-                    {[maxVal, Math.round(maxVal * 0.66), Math.round(maxVal * 0.33), 0].map((val) => (
-                        <div key={val} className="flex items-center gap-2">
-                            <span className="w-7 text-right text-[10px] font-medium text-muted tabular-nums">
+                    {yTicks.map((val, i) => (
+                        <div key={`${val}-${i}`} className="flex items-center gap-2">
+                            <span className="w-8 text-right text-[10px] font-medium text-muted tabular-nums">
                                 {val}
                             </span>
                             <div className="h-px flex-1 border-b border-dashed border-border/60" />
@@ -210,44 +249,49 @@ function VelocityBarChart({
                     ))}
                 </div>
 
-                <div className="ml-9 flex h-full flex-1 items-end justify-between gap-1 sm:gap-2">
+                <div className="ml-10 flex h-full flex-1 items-end justify-between gap-1 sm:gap-2">
                     {items.map((item, idx) => {
                         const isHovered = hoveredIndex === idx
-                        const completedHeight = Math.min(100, (item.completed / maxVal) * 100)
-                        const activeHeight = Math.min(100, (item.active / maxVal) * 100)
+                        const completedHeight = Math.min(100, (item.completed / computedMax) * 100)
+                        const activeHeight = Math.min(100, (item.active / computedMax) * 100)
 
                         return (
                             <div
                                 key={item.day}
                                 onMouseEnter={() => setHoveredIndex(idx)}
-                                className={`group relative flex flex-1 flex-col items-center justify-end rounded-lg p-1 transition-all duration-200 cursor-pointer ${isHovered ? 'bg-primary/[0.06]' : 'hover:bg-neutral-light/50'
-                                    }`}
+                                onMouseLeave={() => setHoveredIndex(null)}
+                                className={`group relative flex flex-1 flex-col items-center justify-end rounded-lg p-1 transition-all duration-200 cursor-pointer ${
+                                    isHovered ? 'bg-primary/[0.06]' : 'hover:bg-neutral-light/50'
+                                }`}
                                 style={{ height: 'calc(100% - 10px)' }}
                             >
                                 {isHovered && (
-                                    <div className="absolute -top-7 z-10 flex items-center gap-1.5 rounded-md bg-text px-2 py-0.5 text-[10px] font-bold text-white shadow-md">
+                                    <div className="pointer-events-none absolute -top-7 z-10 flex items-center gap-1.5 whitespace-nowrap rounded-md bg-text px-2 py-0.5 text-[10px] font-bold text-white shadow-md">
                                         <span className="text-primary-light font-extrabold">{item.completed}</span>
-                                        <span className="text-muted/60">/</span>
-                                        <span className="text-white/80 font-semibold">{item.active}</span>
+                                        <span className="text-white/50">/</span>
+                                        <span className="text-white/90 font-semibold">{item.active}</span>
                                     </div>
                                 )}
 
                                 <div className="flex h-full w-full items-end justify-center gap-1 sm:gap-1.5 pb-1">
                                     <div
                                         style={{ height: `${completedHeight}%` }}
-                                        className={`w-2.5 sm:w-3.5 rounded-t-md transition-all duration-300 ${isHovered ? 'bg-primary-hover shadow-xs' : 'bg-primary'
-                                            }`}
+                                        className={`w-2.5 sm:w-3.5 rounded-t-md transition-all duration-300 ${
+                                            isHovered ? 'bg-primary-hover shadow-xs' : 'bg-primary'
+                                        }`}
                                     />
                                     <div
                                         style={{ height: `${activeHeight}%` }}
-                                        className={`w-2.5 sm:w-3.5 rounded-t-md transition-all duration-300 ${isHovered ? 'bg-text' : 'bg-secondary'
-                                            }`}
+                                        className={`w-2.5 sm:w-3.5 rounded-t-md transition-all duration-300 ${
+                                            isHovered ? 'bg-text' : 'bg-secondary'
+                                        }`}
                                     />
                                 </div>
 
                                 <span
-                                    className={`absolute -bottom-5 text-[11px] font-semibold transition-colors ${isHovered ? 'font-bold text-primary' : 'text-muted'
-                                        }`}
+                                    className={`absolute -bottom-5 text-[11px] font-semibold transition-colors ${
+                                        isHovered ? 'font-bold text-primary' : 'text-muted'
+                                    }`}
                                 >
                                     {item.day}
                                 </span>
@@ -264,6 +308,24 @@ function VelocityBarChart({
 /* Subcomponent: Compact Donut Share Chart                            */
 /* ------------------------------------------------------------------ */
 
+function exactPercentages(values: number[]): number[] {
+    const total = values.reduce((sum, v) => sum + v, 0)
+    if (total <= 0) return values.map(() => 0)
+
+    const raw = values.map((v) => (v / total) * 100)
+    const floored = raw.map((r) => Math.floor(r))
+    const remainder = 100 - floored.reduce((sum, f) => sum + f, 0)
+
+    const order = raw
+        .map((r, idx) => ({ idx, frac: r - floored[idx] }))
+        .sort((a, b) => b.frac - a.frac)
+
+    for (let i = 0; i < remainder; i++) {
+        floored[order[i % order.length].idx] += 1
+    }
+    return floored
+}
+
 function CompactDonutChart({ jobs }: { jobs: JobStats }) {
     const [hoveredSlice, setHoveredSlice] = useState<string | null>(null)
 
@@ -271,45 +333,47 @@ function CompactDonutChart({ jobs }: { jobs: JobStats }) {
         {
             label: 'Completed',
             count: jobs.completed,
-            color: '#B42858',
+            color: '#D95482',
             colorClass: 'text-primary',
             bgClass: 'bg-primary',
         },
         {
-            label: 'Open',
-            count: jobs.open,
-            color: '#4D4D4D',
-            colorClass: 'text-secondary',
-            bgClass: 'bg-secondary',
-        },
-        {
             label: 'In progress',
             count: jobs.inProgress,
-            color: '#F41F6D',
-            colorClass: 'text-accent',
-            bgClass: 'bg-accent',
+            color: '#2563EB',
+            colorClass: 'text-blue-600',
+            bgClass: 'bg-blue-600',
+        },
+        {
+            label: 'Open',
+            count: jobs.open,
+            color: '#D97706',
+            colorClass: 'text-amber-600',
+            bgClass: 'bg-amber-500',
         },
         {
             label: 'Overdue',
             count: jobs.overdue,
-            color: '#961F48',
-            colorClass: 'text-primary-hover',
-            bgClass: 'bg-primary-hover',
+            color: '#DC2626',
+            colorClass: 'text-red-600',
+            bgClass: 'bg-red-600',
         },
     ]
+
+    const exactShares = exactPercentages(slices.map((s) => s.count))
 
     const radius = 42
     const circumference = 2 * Math.PI * radius
 
     let cumulativeOffset = 0
-    const renderedSlices = slices.map((s) => {
+    const renderedSlices = slices.map((s, idx) => {
         const share = jobs.total === 0 ? 0 : s.count / jobs.total
         const dashLength = share * circumference
         const offset = cumulativeOffset
         cumulativeOffset += dashLength
         return {
             ...s,
-            sharePercent: percent(s.count, jobs.total),
+            sharePercent: exactShares[idx],
             dashLength,
             dashOffset: -offset,
         }
@@ -343,24 +407,26 @@ function CompactDonutChart({ jobs }: { jobs: JobStats }) {
                             fill="none"
                             stroke="currentColor"
                             strokeWidth="11"
-                            className="text-neutral-light/70"
+                            className="text-neutral-light/80"
                         />
-                        {renderedSlices.map((s) => (
-                            <circle
-                                key={s.label}
-                                cx="55"
-                                cy="55"
-                                r={radius}
-                                fill="none"
-                                stroke={s.color}
-                                strokeWidth={hoveredSlice === s.label ? '13' : '11'}
-                                strokeDasharray={`${s.dashLength} ${circumference}`}
-                                strokeDashoffset={s.dashOffset}
-                                className="cursor-pointer transition-all duration-300 hover:brightness-110"
-                                onMouseEnter={() => setHoveredSlice(s.label)}
-                                onMouseLeave={() => setHoveredSlice(null)}
-                            />
-                        ))}
+                        {renderedSlices.map((s) =>
+                            s.dashLength > 0 ? (
+                                <circle
+                                    key={s.label}
+                                    cx="55"
+                                    cy="55"
+                                    r={radius}
+                                    fill="none"
+                                    stroke={s.color}
+                                    strokeWidth={hoveredSlice === s.label ? '13' : '11'}
+                                    strokeDasharray={`${s.dashLength} ${circumference}`}
+                                    strokeDashoffset={s.dashOffset}
+                                    className="cursor-pointer transition-all duration-300 hover:brightness-110"
+                                    onMouseEnter={() => setHoveredSlice(s.label)}
+                                    onMouseLeave={() => setHoveredSlice(null)}
+                                />
+                            ) : null,
+                        )}
                     </svg>
 
                     <div className="pointer-events-none absolute flex flex-col items-center justify-center text-center">
@@ -380,8 +446,9 @@ function CompactDonutChart({ jobs }: { jobs: JobStats }) {
                         key={s.label}
                         onMouseEnter={() => setHoveredSlice(s.label)}
                         onMouseLeave={() => setHoveredSlice(null)}
-                        className={`flex cursor-pointer items-center justify-between rounded-md px-1.5 py-1 text-[11px] transition-colors ${hoveredSlice === s.label ? 'bg-surface-hover ring-1 ring-border' : ''
-                            }`}
+                        className={`flex cursor-pointer items-center justify-between rounded-md px-1.5 py-1 text-[11px] transition-colors ${
+                            hoveredSlice === s.label ? 'bg-surface-hover ring-1 ring-border' : ''
+                        }`}
                     >
                         <div className="flex items-center gap-1.5 font-semibold text-text">
                             <span className={`h-2 w-2 rounded-full ${s.bgClass}`} />
@@ -802,58 +869,54 @@ function OwnerDashboard() {
         setVersion((v) => v + 1)
         setIsAddingTech(false)
     }
+    
+    const ownerBadge = useMemo(
+        () => (
+            <span className="inline-flex items-center gap-1 rounded-full bg-primary-light px-2.5 py-0.5 text-[11px] font-bold text-primary ring-1 ring-primary/20">
+                <ShieldCheck size={13} className="text-primary" />
+                Verified Service Partner
+            </span>
+        ),
+        [],
+    )
+
+    const ownerActions = useMemo(
+        () => (
+            <div className="flex items-center gap-2">
+                {isOwner && (
+                    <button
+                        type="button"
+                        onClick={() => setIsAddingTech(true)}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-primary px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.98] cursor-pointer"
+                    >
+                        <Plus size={14} strokeWidth={2.5} />
+                        <span>Add Technician</span>
+                    </button>
+                )}
+                <button
+                    type="button"
+                    onClick={() => navigate('/technician')}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-border bg-surface px-3 py-2 text-xs font-semibold text-text shadow-2xs hover:border-primary hover:text-primary transition cursor-pointer"
+                >
+                    <Wrench size={14} />
+                    <span>My Technicians</span>
+                </button>
+            </div>
+        ),
+        [isOwner, navigate],
+    )
 
     return (
         <div className="w-full space-y-4 sm:space-y-5">
             {/* ------------------------------------------------------------ */}
             {/* Owner Header Banner                                          */}
             {/* ------------------------------------------------------------ */}
-            <div className="overflow-hidden rounded-xl border border-border/80 bg-surface p-4 shadow-xs sm:p-5">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex items-center gap-3.5">
-                        <div>
-                            <div className="flex flex-wrap items-center gap-2">
-                                <h1 className="text-xl font-bold tracking-tight text-text sm:text-2xl">
-                                    {currentOwner.businessName}
-                                </h1>
-                                <span className="inline-flex items-center gap-1 rounded-full bg-primary-light px-2.5 py-0.5 text-[11px] font-bold text-primary ring-1 ring-primary/20">
-                                    <ShieldCheck size={13} className="text-primary" />
-                                    Verified Service Partner
-                                </span>
-                            </div>
-                            <p className="mt-0.5 text-xs text-muted flex flex-wrap items-center gap-2">
-                                <span>Owner: <strong className="text-text">{currentOwner.fullName}</strong></span>
-                                <span>•</span>
-                                <span className="flex items-center gap-1">
-                                    <MapPin size={12} className="text-primary" strokeWidth={3} />
-                                    {currentOwner.city || 'Madurai'}, {currentOwner.state || 'Tamil Nadu'}
-                                </span>
-                            </p>
-                        </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                        {isOwner && (
-                            <button
-                                type="button"
-                                onClick={() => setIsAddingTech(true)}
-                                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.98]"
-                            >
-                                <Plus size={14} strokeWidth={2.5} />
-                                <span>Add Technician</span>
-                            </button>
-                        )}
-                        <button
-                            type="button"
-                            onClick={() => navigate('/technician')}
-                            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-2 text-xs font-semibold text-text shadow-2xs hover:border-primary hover:text-primary transition"
-                        >
-                            <Wrench size={14} />
-                            <span>My Technicians</span>
-                        </button>
-                    </div>
-                </div>
-            </div>
+            <PageHeader
+                title={currentOwner.businessName}
+                subtitle={`Owner: ${currentOwner.fullName} • ${currentOwner.city || 'Madurai'}, ${currentOwner.state || 'Tamil Nadu'}`}
+                badge={ownerBadge}
+                actions={ownerActions}
+            />
 
             {/* ------------------------------------------------------------ */}
             {/* Top Metrics Grid (8 Core Required KPIs)                      */}
@@ -1621,49 +1684,84 @@ function AdminDashboard() {
     const { isSuperAdmin } = useAuth()
     const { owners, technicians, pendingDocuments, jobs } = platformData
 
+    const [liveOwnerStats, setLiveOwnerStats] = useState<PeopleStats>(owners)
     const [liveJobStats, setLiveJobStats] = useState<JobStats>(jobs)
     const [liveTechStats, setLiveTechStats] = useState<PeopleStats>(technicians)
+    const [liveVelocity, setLiveVelocity] = useState(platformWeeklyVelocity)
 
     useEffect(() => {
         let active = true
         async function fetchLiveDashboard() {
             try {
-                const [jobsRes, techsRes] = await Promise.allSettled([
-                    getJobsService({ page: 1, size: 15, page_size: 15 }),
-                    getTechniciansService({ page: 1, page_size: 15, size: 15 }),
+                const [ownersRes, jobsRes, techsRes] = await Promise.allSettled([
+                    isSuperAdmin
+                        ? getOwnersService({ size: 100, page_size: 100 })
+                        : Promise.resolve({ owners: [] }),
+                    getJobsService({ page: 1, size: 100, page_size: 100 }),
+                    getTechniciansService({ page: 1, page_size: 100, size: 100 }),
                 ])
                 if (!active) return
+
+                if (isSuperAdmin && ownersRes.status === 'fulfilled') {
+                    const ownerList = ownersRes.value.owners || []
+                    const totalOwners = ownerList.length
+                    const activeOwners = ownerList.filter((o) => {
+                        const app = (o.approval_status || o.approvalStatus || 'pending').toLowerCase()
+                        return app === 'approved' && Boolean(o.isActive ?? o.is_active)
+                    }).length
+                    setLiveOwnerStats({
+                        total: totalOwners,
+                        active: activeOwners,
+                        inactive: Math.max(0, totalOwners - activeOwners),
+                    })
+                }
 
                 if (jobsRes.status === 'fulfilled') {
                     const jobsResult = jobsRes.value
                     const jobsList = jobsResult.jobs || jobsResult.items || []
+                    const total = jobsResult.total || jobsList.length
+                    const open = jobsList.filter((j) =>
+                        ['open', 'pending', 'assigned', 'on_hold'].includes((j.status || '').toLowerCase()),
+                    ).length
+                    const inProgress = jobsList.filter((j) =>
+                        ['in_progress', 'ongoing', 'working'].includes((j.status || '').toLowerCase()),
+                    ).length
+                    const completed = jobsList.filter((j) =>
+                        ['completed', 'closed', 'resolved'].includes((j.status || '').toLowerCase()),
+                    ).length
+                    const overdue = jobsList.filter((j) =>
+                        ['overdue', 'cancelled'].includes((j.status || '').toLowerCase()),
+                    ).length
 
-                    if (jobsList.length > 0) {
-                        const total = jobsResult.total || jobsList.length
-                        const open = jobsList.filter(
-                            (j) =>
-                                (j.status || '').toLowerCase() === 'open' ||
-                                (j.status || '').toLowerCase() === 'pending',
-                        ).length
-                        const inProgress = jobsList.filter(
-                            (j) => (j.status || '').toLowerCase() === 'in_progress',
-                        ).length
-                        const completed = jobsList.filter(
-                            (j) => (j.status || '').toLowerCase() === 'completed',
-                        ).length
-                        const overdue = jobsList.filter(
-                            (j) =>
-                                (j.status || '').toLowerCase() === 'overdue' ||
-                                (j.status || '').toLowerCase() === 'cancelled',
-                        ).length
-                        setLiveJobStats({
-                            total,
-                            open,
-                            inProgress,
-                            completed,
-                            overdue,
-                        })
-                    }
+                    setLiveJobStats({
+                        total,
+                        open,
+                        inProgress,
+                        completed,
+                        overdue,
+                    })
+
+                    const dayOrder = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+                    const dayBuckets = new Map<string, { day: string; completed: number; active: number }>(
+                        dayOrder.map((d) => [d, { day: d, completed: 0, active: 0 }]),
+                    )
+                    jobsList.forEach((j) => {
+                        const rawDate = j.scheduled_date || j.created_at
+                        if (!rawDate) return
+                        const parsed = new Date(rawDate)
+                        if (Number.isNaN(parsed.getTime())) return
+                        const jsDay = parsed.getDay()
+                        const label = dayOrder[jsDay === 0 ? 6 : jsDay - 1]
+                        const bucket = dayBuckets.get(label)
+                        if (!bucket) return
+                        const st = (j.status || '').toLowerCase()
+                        if (['completed', 'closed', 'resolved'].includes(st)) {
+                            bucket.completed += 1
+                        } else {
+                            bucket.active += 1
+                        }
+                    })
+                    setLiveVelocity(dayOrder.map((d) => dayBuckets.get(d)!))
                 }
 
                 if (techsRes.status === 'fulfilled') {
@@ -1672,29 +1770,38 @@ function AdminDashboard() {
                     const total = techsResult.total || techs.length
                     const activeCount = techs.filter((t) => t.is_active !== false).length
                     setLiveTechStats({
-                        total: total || techs.length,
+                        total,
                         active: activeCount,
-                        inactive: (total || techs.length) - activeCount,
+                        inactive: Math.max(0, total - activeCount),
                     })
                 }
             } catch {
-                // fall back to default stats
+                // Keep fallback defaults only if API requests fail
             }
         }
         void fetchLiveDashboard()
         return () => {
             active = false
         }
-    }, [])
+    }, [isSuperAdmin])
 
+    const activeOwners = liveOwnerStats
     const activeJobs = liveJobStats
     const activeTechs = liveTechStats
-    const completionRate = percent(activeJobs.completed, activeJobs.total)
+
+    const jobExactShares = exactPercentages([
+        activeJobs.completed,
+        activeJobs.open,
+        activeJobs.inProgress,
+        activeJobs.overdue,
+    ])
+    const completionRate = jobExactShares[0]
 
     const jobBreakdown = [
         {
             label: 'Completed',
             value: activeJobs.completed,
+            share: jobExactShares[0],
             icon: CheckCircle2,
             bar: 'bg-primary',
             text: 'text-primary',
@@ -1706,64 +1813,65 @@ function AdminDashboard() {
         {
             label: 'Open',
             value: activeJobs.open,
+            share: jobExactShares[1],
             icon: Clock,
-            bar: 'bg-secondary',
-            text: 'text-secondary',
-            bgColor: 'bg-neutral-light/50',
-            borderColor: 'border-secondary/20',
-            badgeBg: 'bg-neutral-light text-secondary ring-1 ring-secondary/20',
+            bar: 'bg-amber-500',
+            text: 'text-amber-700',
+            bgColor: 'bg-amber-50/60',
+            borderColor: 'border-amber-200',
+            badgeBg: 'bg-amber-100 text-amber-800 ring-1 ring-amber-200',
             desc: 'Awaiting assignment',
         },
         {
             label: 'In progress',
             value: activeJobs.inProgress,
+            share: jobExactShares[2],
             icon: Activity,
-            bar: 'bg-accent',
-            text: 'text-accent',
-            bgColor: 'bg-accent/10',
-            borderColor: 'border-accent/20',
-            badgeBg: 'bg-accent/10 text-accent ring-1 ring-accent/20',
+            bar: 'bg-blue-600',
+            text: 'text-blue-700',
+            bgColor: 'bg-blue-50/60',
+            borderColor: 'border-blue-200',
+            badgeBg: 'bg-blue-100 text-blue-700 ring-1 ring-blue-200',
             desc: 'Active in field',
         },
         {
             label: 'Overdue',
             value: activeJobs.overdue,
+            share: jobExactShares[3],
             icon: AlertTriangle,
-            bar: 'bg-primary-hover',
-            text: 'text-primary-hover',
-            bgColor: 'bg-primary-hover/10',
-            borderColor: 'border-primary-hover/20',
-            badgeBg: 'bg-primary-hover/10 text-primary-hover ring-1 ring-primary-hover/20',
+            bar: 'bg-red-600',
+            text: 'text-red-700',
+            bgColor: 'bg-red-50/60',
+            borderColor: 'border-red-200',
+            badgeBg: 'bg-red-100 text-red-700 ring-1 ring-red-200',
             desc: 'Needs priority',
         },
     ]
 
+    const headerBadge = useMemo(
+        () => (
+            <span className="inline-flex items-center gap-1 rounded-full bg-primary-light px-2 py-0.5 text-[10px] font-bold text-primary ring-1 ring-primary/20">
+                <Sparkles size={11} className="text-primary" />
+                Live System
+            </span>
+        ),
+        [],
+    )
+
     return (
         <div className="w-full space-y-4 sm:space-y-5">
-            {/* Header */}
-            <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                    <div className="flex items-center gap-2">
-                        <h1 className="text-xl font-bold tracking-tight text-text sm:text-2xl">
-                            Dashboard overview
-                        </h1>
-                        <span className="inline-flex items-center gap-1 rounded-full bg-primary-light px-2 py-0.5 text-[10px] font-bold text-primary ring-1 ring-primary/20">
-                            <Sparkles size={11} className="text-primary" />
-                            Live System
-                        </span>
-                    </div>
-                    <p className="text-xs text-muted">
-                        Welcome back! Here is what is happening across the platform.
-                    </p>
-                </div>
-            </div>
+            <PageHeader
+                title="Dashboard Overview"
+                subtitle="Welcome back! Here is what is happening across the platform."
+                badge={headerBadge}
+            />
 
             {/* Command Grid: Super Admin sees Owners + Technicians; Admin sees Work Orders + Technicians */}
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
                 {isSuperAdmin ? (
                     <CompactPeoplePanel
                         title="Owners"
-                        stats={owners}
+                        stats={activeOwners}
                         icon={Users}
                         accentColor="text-primary"
                         accentBg="bg-primary-light"
@@ -1797,12 +1905,12 @@ function AdminDashboard() {
                     title="Technicians"
                     stats={activeTechs}
                     icon={Wrench}
-                    accentColor="text-secondary"
-                    accentBg="bg-neutral-light"
-                    gaugeColor="text-secondary"
-                    barColor="bg-secondary"
-                    badgeBg="bg-neutral-light text-secondary ring-secondary/20"
-                    activeDotClass="bg-secondary"
+                    accentColor="text-emerald-600"
+                    accentBg="bg-emerald-50"
+                    gaugeColor="text-emerald-600"
+                    barColor="bg-emerald-500"
+                    badgeBg="bg-emerald-50 text-emerald-700 ring-emerald-200"
+                    activeDotClass="bg-emerald-500"
                     subtitle="Registered field technicians"
                     onClick={() => navigate('/technician')}
                 />
@@ -1811,20 +1919,21 @@ function AdminDashboard() {
             {/* Interactive Charts Section (Column Bar Chart + Donut) */}
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
                 <section className="rounded-xl border border-border/80 bg-surface p-4 shadow-xs sm:p-5 lg:col-span-2">
-                    <VelocityBarChart />
+                    <VelocityBarChart items={liveVelocity} />
                 </section>
 
                 <section className="rounded-xl border border-border/80 bg-surface p-4 shadow-xs sm:p-5">
-                    <CompactDonutChart jobs={jobs} />
+                    <CompactDonutChart jobs={activeJobs} />
                 </section>
             </div>
 
             {/* Pending Documents Hero Alert Banner */}
             <section
-                className={`group relative overflow-hidden rounded-xl border p-4 transition-all duration-300 sm:p-4.5 ${pendingDocuments > 0
-                    ? 'border-primary/25 bg-primary-light/20 shadow-xs'
-                    : 'border-border/80 bg-surface shadow-xs'
-                    }`}
+                className={`group relative overflow-hidden rounded-xl border p-4 transition-all duration-300 sm:p-4.5 ${
+                    pendingDocuments > 0
+                        ? 'border-primary/25 bg-primary-light/20 shadow-xs'
+                        : 'border-border/80 bg-surface shadow-xs'
+                }`}
             >
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex items-center gap-3.5">
@@ -1860,7 +1969,7 @@ function AdminDashboard() {
                         <button
                             type="button"
                             onClick={() => navigate('/technician')}
-                            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.98]"
+                            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.98] cursor-pointer"
                         >
                             <span>Review documents</span>
                             <ArrowRight size={14} strokeWidth={2.5} />
@@ -1891,7 +2000,7 @@ function AdminDashboard() {
                         <div className="rounded-lg border border-border/80 bg-surface px-2.5 py-1 text-xs shadow-2xs">
                             <span className="text-muted">Total: </span>
                             <span className="font-extrabold text-text tabular-nums">
-                                {formatNumber(jobs.total)}
+                                {formatNumber(activeJobs.total)}
                             </span>
                         </div>
                     </div>
@@ -1905,22 +2014,23 @@ function AdminDashboard() {
                             .join(', ')}
                         className="flex h-3 w-full overflow-hidden rounded-full bg-neutral-light p-0.5 shadow-inner ring-1 ring-border/50 gap-0.5"
                     >
-                        {jobBreakdown.map((item) => (
-                            <div
-                                key={item.label}
-                                title={`${item.label}: ${formatNumber(item.value)} (${percent(item.value, jobs.total)}%)`}
-                                className={`${item.bar} transition-all duration-700 ease-out first:rounded-l-full last:rounded-r-full hover:opacity-90`}
-                                style={{
-                                    width: `${(item.value / jobs.total) * 100}%`,
-                                }}
-                            />
-                        ))}
+                        {jobBreakdown.map((item) =>
+                            item.value > 0 ? (
+                                <div
+                                    key={item.label}
+                                    title={`${item.label}: ${formatNumber(item.value)} (${item.share}%)`}
+                                    className={`${item.bar} transition-all duration-700 ease-out first:rounded-l-full last:rounded-r-full hover:opacity-90`}
+                                    style={{
+                                        width: `${activeJobs.total > 0 ? (item.value / activeJobs.total) * 100 : 0}%`,
+                                    }}
+                                />
+                            ) : null,
+                        )}
                     </div>
                 </div>
 
                 <dl className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                     {jobBreakdown.map((item) => {
-                        const share = percent(item.value, jobs.total)
                         const ItemIcon = item.icon
 
                         return (
@@ -1937,7 +2047,7 @@ function AdminDashboard() {
                                     <span
                                         className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${item.badgeBg}`}
                                     >
-                                        {share}%
+                                        {item.share}%
                                     </span>
                                 </dt>
 
@@ -1949,13 +2059,13 @@ function AdminDashboard() {
 
                                 <div className="mt-2 flex items-center justify-between text-[10px] text-muted">
                                     <span>{item.desc}</span>
-                                    <span className="font-semibold text-text">{share}% share</span>
+                                    <span className="font-semibold text-text">{item.share}% share</span>
                                 </div>
 
                                 <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-neutral-light p-0.5 ring-1 ring-border/30">
                                     <div
                                         className={`h-full rounded-full ${item.bar} transition-all duration-700`}
-                                        style={{ width: `${share}%` }}
+                                        style={{ width: `${item.share}%` }}
                                     />
                                 </div>
                             </div>

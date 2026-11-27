@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
+import { PageHeader } from '../context/PageHeaderContext'
 import {
     AlertTriangle,
     ArrowRightLeft,
@@ -40,6 +41,15 @@ function formatLabel(value: string | null | undefined): string {
     return value
         .replaceAll('_', ' ')
         .replace(/\b\w/g, (char) => char.toUpperCase())
+}
+
+function formatShortJobCode(code: string | null | undefined, fallbackId: string | number): string {
+    const raw = (code || `JOB-${fallbackId}`).trim()
+    const stripped = raw.replace(/^JOB-/i, '')
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(stripped) || stripped.length > 14) {
+        return `JOB-${stripped.slice(0, 6).toUpperCase()}`
+    }
+    return raw
 }
 
 export default function TransferWorkPage() {
@@ -156,11 +166,11 @@ export default function TransferWorkPage() {
                 enableSorting: true,
                 enableFiltering: true,
                 filterType: 'text',
-                cell: ({ row }) => (
-                    <div className="flex items-center gap-2.5">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-500/10 font-black text-blue-600 text-xs ring-1 ring-blue-500/20">
-                            TRF
-                        </div>
+                cell: ({ row }) => {
+                    const fullCode = row.job_number || `JOB-${row.job_id || row.id}`
+                    const shortCode = formatShortJobCode(row.job_number, row.job_id || row.id)
+
+                    return (
                         <div className="min-w-0">
                             <button
                                 type="button"
@@ -168,17 +178,17 @@ export default function TransferWorkPage() {
                                     e.stopPropagation()
                                     setSelectedTransfer(row)
                                 }}
-                                className="truncate text-left font-bold text-primary hover:underline focus-visible:outline-none"
-                                title="Click to view work order details"
+                                className="font-mono text-xs font-bold text-primary hover:underline focus-visible:outline-none cursor-pointer"
+                                title={`Full ID: ${fullCode}`}
                             >
-                                {row.job_number || `JOB-${row.job_id || row.id}`}
+                                {shortCode}
                             </button>
                             <p className="truncate text-[10px] text-muted">
                                 {row.job?.customer_code ? `Ref: ${row.job.customer_code}` : 'Transferred Work'}
                             </p>
                         </div>
-                    </div>
-                ),
+                    )
+                },
             },
             {
                 id: 'customer',
@@ -254,16 +264,28 @@ export default function TransferWorkPage() {
                     const cityState = [row.customer_city, row.customer_state].filter(Boolean).join(', ')
                     const pin = row.customer_postal_code
                     const address = row.customer_address
+                    if (!cityState && !pin && !address) {
+                        return <span className="text-xs text-muted">—</span>
+                    }
                     return (
                         <div className="max-w-[190px] text-xs">
-                            <p className="flex items-center gap-1 font-semibold text-text">
-                                <MapPin size={12} className="text-muted shrink-0" />
-                                <span className="truncate">{cityState || 'Location'}</span>
-                                {pin && <span className="text-muted font-normal">({pin})</span>}
-                            </p>
-                            {address && (
-                                <p className="truncate text-[11px] text-muted mt-0.5" title={address}>
-                                    {address}
+                            {cityState || pin ? (
+                                <>
+                                    <p className="flex items-center gap-1 font-semibold text-text">
+                                        <MapPin size={12} className="text-muted shrink-0" />
+                                        <span className="truncate">{cityState}</span>
+                                        {pin && <span className="text-muted font-normal">({pin})</span>}
+                                    </p>
+                                    {address && (
+                                        <p className="truncate text-[11px] text-muted mt-0.5" title={address}>
+                                            {address}
+                                        </p>
+                                    )}
+                                </>
+                            ) : (
+                                <p className="flex items-start gap-1 text-[11px] font-medium text-text" title={address || ''}>
+                                    <MapPin size={12} className="text-muted shrink-0 mt-0.5" />
+                                    <span className="line-clamp-2">{address}</span>
                                 </p>
                             )}
                         </div>
@@ -396,35 +418,32 @@ export default function TransferWorkPage() {
         ]
     }, [])
 
+    const headerActions = useMemo(
+        () => (
+            <button
+                type="button"
+                onClick={() => void loadTransfers()}
+                disabled={isLoading}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-border bg-surface px-4 py-2 text-xs font-semibold text-text hover:bg-neutral-light disabled:opacity-50 transition shadow-2xs cursor-pointer"
+            >
+                <RefreshCw
+                    size={14}
+                    className={isLoading ? 'animate-spin text-primary' : ''}
+                />
+                <span>Refresh</span>
+            </button>
+        ),
+        [isLoading, loadTransfers],
+    )
+
     return (
         <main className="w-full space-y-4 sm:space-y-5 pb-12">
             {/* Header */}
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                    <h1 className="text-xl font-extrabold tracking-tight text-text sm:text-2xl flex items-center gap-2">
-                        <ArrowRightLeft className="text-primary" size={24} />
-                        Transfer Work Orders
-                    </h1>
-                    <p className="text-xs text-muted">
-                        GET /api/v1/jobs/transfers • Accept or reject service requests transferred between business owners.
-                    </p>
-                </div>
-
-                <div className="flex items-center gap-2">
-                    <button
-                        type="button"
-                        onClick={() => void loadTransfers()}
-                        disabled={isLoading}
-                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-border bg-surface px-4 py-2 text-xs font-semibold text-text hover:bg-neutral-light disabled:opacity-50 transition shadow-2xs cursor-pointer"
-                    >
-                        <RefreshCw
-                            size={14}
-                            className={isLoading ? 'animate-spin text-primary' : ''}
-                        />
-                        Refresh
-                    </button>
-                </div>
-            </div>
+            <PageHeader
+                title="Transfer Work Orders"
+                subtitle="Accept or reject service requests transferred between business owners."
+                actions={headerActions}
+            />
 
             {/* Notification Toast */}
             {notice && (
@@ -538,6 +557,7 @@ export default function TransferWorkPage() {
                     columns={columns}
                     getRowId={(t) => String(t.id || t.job_id)}
                     onRowClick={(t) => setSelectedTransfer(t)}
+                    exportFileName="transfer-work-orders"
                     initialPageSize={10}
                     pageSizeOptions={[5, 10, 20, 50]}
                     enableGlobalFilter={true}

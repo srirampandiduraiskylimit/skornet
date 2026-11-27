@@ -501,27 +501,28 @@ export default function AddTechnicianPage({
 
             <div ref={topRef} />
 
-            {/* Top Navigation & Header */}
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-border/70 pb-4">
-                <div className="flex items-center gap-3">
-                    <button
-                        type="button"
-                        onClick={handleCancel}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-surface text-muted transition hover:bg-neutral-light hover:text-text cursor-pointer"
-                        title="Back to Previous Page"
-                    >
-                        <ArrowLeft size={16} />
-                    </button>
-                    <div>
-                        <h1 className="text-xl font-extrabold tracking-tight text-text sm:text-2xl">
-                            Register Field Technician
-                        </h1>
-                        <p className="text-xs text-muted">
-                            Complete user account credentials, employment details, trade skills, and service coverage in one form.
-                        </p>
-                    </div>
-                </div>
+            {/* Top Back Link (Title & Subtitle live in global Navbar when inside MainLayout) */}
+            <div className="flex items-center justify-between">
+                <button
+                    type="button"
+                    onClick={handleCancel}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted transition hover:text-primary cursor-pointer"
+                >
+                    <ArrowLeft size={14} />
+                    <span>{isPublic ? 'Back to Login' : 'Back to Technicians'}</span>
+                </button>
             </div>
+
+            {isPublic && (
+                <div className="border-b border-border/70 pb-4">
+                    <h1 className="text-xl font-extrabold tracking-tight text-text sm:text-2xl">
+                        Register Field Technician
+                    </h1>
+                    <p className="mt-0.5 text-xs text-muted">
+                        Complete user account credentials, employment details, trade skills, and service coverage in one form.
+                    </p>
+                </div>
+            )}
 
             {/* Error Banner */}
             {generalError && (
@@ -549,7 +550,7 @@ export default function AddTechnicianPage({
                         </div>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                         {/* Full Name */}
                         <div className="sm:col-span-2">
                             <label className="block text-xs font-semibold text-text mb-1">
@@ -761,14 +762,30 @@ export default function AddTechnicianPage({
                                 <option value="inactive">Inactive</option>
                             </select>
                         </div>
+
+                        {/* Experience Years */}
+                        <div>
+                            <label className="block text-xs font-semibold text-text mb-1">Years of Experience</label>
+                            <input
+                                type="number"
+                                min={0}
+                                max={50}
+                                value={form.experienceYears}
+                                onChange={(e) => updateField('experienceYears', e.target.value)}
+                                placeholder="e.g. 3"
+                                className="w-full rounded-xl border border-border bg-surface px-3.5 py-2 text-xs font-semibold text-text outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
+                            />
+                        </div>
                     </div>
                 </div>
 
                 {/* Section 2: Skills & Sub-skills (NO Work Categories shown in UI) */}
                 <div className="rounded-2xl border border-border bg-surface p-5 sm:p-7 shadow-xs space-y-4">
                     <div className="flex items-center justify-between border-b border-border/70 pb-3">
-                        <div className="flex items-center gap-2">
-                            <Award size={16} className="text-primary" />
+                        <div className="flex items-center gap-2.5">
+                            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                                <Award size={16} />
+                            </div>
                             <div>
                                 <h2 className="text-sm font-bold text-text">Skills & Sub-skills</h2>
                                 <p className="text-[11px] text-muted">
@@ -776,7 +793,7 @@ export default function AddTechnicianPage({
                                 </p>
                             </div>
                         </div>
-                        <span className="text-xs font-bold text-primary">
+                        <span className="rounded-full bg-primary-light px-2.5 py-0.5 text-xs font-bold text-primary">
                             {selectedSkillIds.size} Skill{selectedSkillIds.size === 1 ? '' : 's'} Selected
                         </span>
                     </div>
@@ -797,12 +814,17 @@ export default function AddTechnicianPage({
                                             key={skill.id}
                                             type="button"
                                             onClick={() => handleToggleSkill(skill)}
-                                            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${isSelected
-                                                ? 'bg-primary text-white shadow-xs ring-2 ring-primary/30'
-                                                : 'border border-border bg-neutral-light/50 text-text hover:bg-neutral-light'
-                                                }`}
+                                            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition cursor-pointer ${
+                                                isSelected
+                                                    ? 'bg-primary text-white shadow-xs ring-2 ring-primary/30'
+                                                    : 'border border-border bg-neutral-light/50 text-text hover:border-primary/40 hover:bg-neutral-light'
+                                            }`}
                                         >
-                                            {isSelected && <Check size={13} strokeWidth={2.8} />}
+                                            {isSelected ? (
+                                                <Check size={13} strokeWidth={2.8} />
+                                            ) : (
+                                                <Plus size={13} className="text-muted" />
+                                            )}
                                             <span>{skill.name}</span>
                                         </button>
                                     )
@@ -837,7 +859,7 @@ export default function AddTechnicianPage({
                                                 <button
                                                     type="button"
                                                     onClick={() => handleToggleAllSubSkills(skillId)}
-                                                    className="text-[11px] font-bold text-primary hover:underline"
+                                                    className="text-[11px] font-bold text-primary hover:underline cursor-pointer"
                                                 >
                                                     {selectedSubs.size === subs.length ? 'Deselect All' : 'Select All'}
                                                 </button>
@@ -858,10 +880,11 @@ export default function AddTechnicianPage({
                                                             key={sub.id}
                                                             type="button"
                                                             onClick={() => handleToggleSubSkill(skillId, sub.id)}
-                                                            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${isSubSelected
-                                                                ? 'bg-primary text-white shadow-2xs'
-                                                                : 'border border-border bg-surface text-muted hover:text-text'
-                                                                }`}
+                                                            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                                                                isSubSelected
+                                                                    ? 'bg-primary text-white shadow-2xs'
+                                                                    : 'border border-border bg-surface text-muted hover:text-text'
+                                                            }`}
                                                         >
                                                             <input
                                                                 type="checkbox"
@@ -964,18 +987,19 @@ export default function AddTechnicianPage({
                     </div>
 
                     {/* Custom language input */}
-                    <div className="flex items-center gap-2 pt-1">
+                    <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:items-center">
                         <input
                             type="text"
                             value={customLanguage}
                             onChange={(e) => setCustomLanguage(e.target.value)}
                             placeholder="Other language name..."
-                            className="flex-1 rounded-xl border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-text outline-none focus:border-primary"
+                            className="h-10 flex-1 rounded-xl border border-border bg-surface px-3.5 text-xs font-semibold text-text outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                         />
                         <select
                             value={customProficiency}
                             onChange={(e) => setCustomProficiency(e.target.value)}
-                            className="rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs font-semibold text-text outline-none"
+                            aria-label="Language proficiency"
+                            className="h-10 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-text outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
                         >
                             {PROFICIENCY_OPTIONS.map((opt) => (
                                 <option key={opt.value} value={opt.value}>
@@ -991,9 +1015,10 @@ export default function AddTechnicianPage({
                                     setCustomLanguage('')
                                 }
                             }}
-                            className="rounded-xl bg-neutral-light px-3 py-1.5 text-xs font-bold text-text hover:bg-border transition"
+                            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-primary/30 bg-primary-light/60 px-4 text-xs font-bold text-primary hover:bg-primary hover:text-white transition cursor-pointer"
                         >
-                            Add
+                            <Plus size={14} />
+                            <span>Add</span>
                         </button>
                     </div>
                 </div>
@@ -1065,15 +1090,23 @@ export default function AddTechnicianPage({
                             <label className="block text-xs font-semibold text-text mb-1">
                                 Street Address / Door No <span className="text-primary">*</span>
                             </label>
-                            <input
-                                type="text"
+                            <textarea
+                                rows={2}
                                 required
                                 value={form.address}
                                 onChange={(e) => updateField('address', e.target.value)}
                                 placeholder="e.g. 12, Gandhi Street, Thillai Nagar"
-                                className={`w-full rounded-xl border bg-surface px-3 py-2 text-xs font-semibold text-text outline-none ${fieldErrors.address ? 'border-rose-400' : 'border-border focus:border-primary'
-                                    }`}
+                                className={`w-full resize-y rounded-xl border bg-surface px-3.5 py-2.5 text-xs font-semibold text-text outline-none transition focus:ring-2 ${
+                                    fieldErrors.address
+                                        ? 'border-rose-400 focus:ring-rose-200'
+                                        : 'border-border focus:border-primary focus:ring-primary/20'
+                                }`}
                             />
+                            {fieldErrors.address && (
+                                <p className="mt-1 text-[11px] font-medium text-rose-600">
+                                    {fieldErrors.address}
+                                </p>
+                            )}
                         </div>
 
                         {/* City */}
@@ -1121,19 +1154,6 @@ export default function AddTechnicianPage({
                             />
                         </div>
 
-                        {/* Experience Years */}
-                        <div>
-                            <label className="block text-xs font-semibold text-text mb-1">Years of Experience</label>
-                            <input
-                                type="number"
-                                min={0}
-                                max={50}
-                                value={form.experienceYears}
-                                onChange={(e) => updateField('experienceYears', e.target.value)}
-                                placeholder="e.g. 3"
-                                className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs font-semibold text-text outline-none focus:border-primary"
-                            />
-                        </div>
                     </div>
                 </div>
 
@@ -1180,34 +1200,40 @@ export default function AddTechnicianPage({
                     </div>
                 </div>
 
-                {/* Action Footer */}
-                <div className="flex items-center justify-between pt-4 border-t border-border/70">
-                    <button
-                        type="button"
-                        onClick={handleCancel}
-                        disabled={isSubmitting}
-                        className="rounded-xl border border-border px-5 py-2.5 text-xs font-bold text-text hover:bg-neutral-light transition cursor-pointer disabled:opacity-50"
-                    >
-                        Cancel
-                    </button>
+                {/* Unified Form Footer Card */}
+                <div className="flex flex-col-reverse gap-3 rounded-2xl border border-border bg-surface px-5 py-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-xs font-medium text-red-500">
+                        * Required fields
+                    </p>
 
-                    <button
-                        type="submit"
-                        disabled={isSubmitting}
-                        className="inline-flex items-center gap-2 rounded-xl bg-primary px-8 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.98] disabled:opacity-50 cursor-pointer"
-                    >
-                        {isSubmitting ? (
-                            <>
-                                <LoaderCircle size={15} className="animate-spin" />
-                                <span>Registering Technician...</span>
-                            </>
-                        ) : (
-                            <>
-                                <CheckCircle2 size={15} />
-                                <span>Complete Technician Registration</span>
-                            </>
-                        )}
-                    </button>
+                    <div className="flex flex-col-reverse gap-2.5 sm:flex-row sm:items-center">
+                        <button
+                            type="button"
+                            onClick={handleCancel}
+                            disabled={isSubmitting}
+                            className="rounded-xl border border-border bg-surface px-5 py-2.5 text-xs font-bold text-text hover:bg-neutral-light transition cursor-pointer disabled:opacity-50"
+                        >
+                            Cancel
+                        </button>
+
+                        <button
+                            type="submit"
+                            disabled={isSubmitting}
+                            className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-6 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.98] disabled:opacity-50 cursor-pointer"
+                        >
+                            {isSubmitting ? (
+                                <>
+                                    <LoaderCircle size={15} className="animate-spin" />
+                                    <span>Registering Technician...</span>
+                                </>
+                            ) : (
+                                <>
+                                    <CheckCircle2 size={15} />
+                                    <span>Complete Technician Registration</span>
+                                </>
+                            )}
+                        </button>
+                    </div>
                 </div>
             </form>
         </div>

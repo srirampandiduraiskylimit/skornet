@@ -9,6 +9,7 @@ import {
     Plus,
     RefreshCw,
     User,
+    X,
 } from 'lucide-react'
 
 import type { CreateJobPayload, JobResponse, Technician, WorkForm } from '../types/work.types'
@@ -66,7 +67,7 @@ const initialForm = (): FormState => ({
     acModel: '',
     serviceType: '',
     problemDescription: '',
-    priority: 'high',
+    priority: 'normal',
     scheduledDate: '',
     scheduledTime: '',
     estimatedAmount: '',
@@ -204,7 +205,13 @@ export default function AddWorkPage({
         setApiError('')
 
         try {
-            // Build payload exactly as required by POST /api/v1/jobs/
+            const rawTime = form.scheduledTime.trim()
+            const formattedTime = rawTime
+                ? rawTime.length === 5
+                    ? `${rawTime}:00`
+                    : rawTime
+                : undefined
+
             const payload: CreateJobPayload = {
                 customer_name: form.customerName.trim(),
                 customer_email: form.customerEmail.trim() || undefined,
@@ -220,7 +227,7 @@ export default function AddWorkPage({
                 problem_description: form.problemDescription.trim(),
                 priority: form.priority,
                 scheduled_date: form.scheduledDate,
-                scheduled_time: form.scheduledTime.trim() || undefined,
+                scheduled_time: formattedTime,
                 estimated_amount: Number(form.estimatedAmount) || 0,
                 technician_id: form.technicianId ? Number(form.technicianId) || form.technicianId : null,
             }
@@ -248,6 +255,11 @@ export default function AddWorkPage({
         }
     }
 
+    const isGeneralEquipment =
+        form.serviceType.trim().length > 0 &&
+        !form.serviceType.toLowerCase().includes('ac') &&
+        !form.serviceType.toLowerCase().includes('gas')
+
     const inputClass = (hasError?: boolean) =>
         `mt-1.5 w-full rounded-xl border bg-surface px-3.5 py-2.5 text-xs font-medium text-text outline-none transition focus:ring-2 ${hasError
             ? 'border-red-500 focus:ring-red-500/20'
@@ -257,49 +269,31 @@ export default function AddWorkPage({
     const labelClass = 'block text-xs font-bold text-text'
 
     return (
-        <div className={`mx-auto max-w-4xl space-y-6 ${asModal ? 'p-1' : 'pb-12'}`}>
-            {/* Header */}
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                    {!asModal && (
+        <div className={`mx-auto max-w-4xl space-y-5 ${asModal ? 'p-1' : 'pb-12'}`}>
+            {/* Top Back Link (Title & Subtitle live in global Navbar) */}
+            <div className="flex items-center justify-between">
+                {!asModal ? (
+                    <button
+                        type="button"
+                        onClick={handleCancel}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-primary transition cursor-pointer"
+                    >
+                        <ArrowLeft size={14} />
+                        <span>Back to Work Orders</span>
+                    </button>
+                ) : (
+                    <div className="flex w-full items-center justify-between">
+                        <h2 className="text-base font-bold text-text">Create New Work Order</h2>
                         <button
                             type="button"
                             onClick={handleCancel}
-                            className="mb-2 inline-flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-primary transition"
-                        >
-                            <ArrowLeft size={14} />
-                            Back to Work Orders
-                        </button>
-                    )}
-                    <h1 className="text-xl font-black tracking-tight text-text">
-                        Create New Work Order
-                    </h1>
-                    {/* <p className="mt-0.5 text-xs text-muted">
-                        Post to /api/v1/jobs/ • Register customer service request and schedule visit.
-                    </p> */}
-                </div>
-
-                {/* <div className="flex items-center gap-2">
-                    {onOpenBulkImport && (
-                        <button
-                            type="button"
-                            onClick={onOpenBulkImport}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-primary/30 bg-primary/10 px-3.5 py-2 text-xs font-bold text-primary hover:bg-primary/15 transition shadow-2xs cursor-pointer"
-                        >
-                            <UploadCloud size={14} />
-                            <span>Bulk Import Jobs</span>
-                        </button>
-                    )}
-                    {asModal && (
-                        <button
-                            type="button"
-                            onClick={handleCancel}
-                            className="rounded-lg p-1.5 text-muted hover:bg-neutral-light transition"
+                            aria-label="Close"
+                            className="rounded-lg p-1.5 text-muted hover:bg-neutral-light transition cursor-pointer"
                         >
                             <X size={18} />
                         </button>
-                    )}
-                </div> */}
+                    </div>
+                )}
             </div>
 
             {/* Success toast */}
@@ -324,7 +318,7 @@ export default function AddWorkPage({
                 </div>
             )}
 
-            <form onSubmit={handleSubmit} noValidate className="space-y-6">
+            <form onSubmit={handleSubmit} noValidate className="space-y-5">
                 {/* Section 1: Customer Details */}
                 <div className="rounded-2xl border border-border bg-surface p-5 shadow-xs">
                     <div className="flex items-center justify-between border-b border-border/80 pb-3">
@@ -337,9 +331,9 @@ export default function AddWorkPage({
                         <span className="text-[11px] text-muted font-medium">Customer details & site location</span>
                     </div>
 
-                    <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                        {/* Customer Name */}
-                        <div>
+                    <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-6">
+                        {/* Row 1: Customer Name, Primary Phone, Alternate Phone */}
+                        <div className="lg:col-span-2">
                             <label className={labelClass}>
                                 Customer Name <span className="text-red-500">*</span>
                             </label>
@@ -355,35 +349,31 @@ export default function AddWorkPage({
                             )}
                         </div>
 
-                        {/* Customer Phone */}
-                        <div>
+                        <div className="lg:col-span-2">
                             <label className={labelClass}>
                                 Primary Phone <span className="text-red-500">*</span>
                             </label>
-                            <div className="relative">
-                                <input
-                                    type="tel"
-                                    placeholder="10-digit mobile (e.g. 9876543210)"
-                                    maxLength={10}
-                                    value={form.customerPhone}
-                                    onChange={(e) => setField('customerPhone', e.target.value)}
-                                    className={inputClass(Boolean(errors.customerPhone))}
-                                />
-                            </div>
+                            <input
+                                type="tel"
+                                placeholder="e.g. 9876543210"
+                                maxLength={10}
+                                value={form.customerPhone}
+                                onChange={(e) => setField('customerPhone', e.target.value.replace(/\D/g, ''))}
+                                className={inputClass(Boolean(errors.customerPhone))}
+                            />
                             {errors.customerPhone && (
                                 <p className="mt-1 text-[11px] font-medium text-red-500">{errors.customerPhone}</p>
                             )}
                         </div>
 
-                        {/* Customer Alternate Phone */}
-                        <div>
+                        <div className="lg:col-span-2">
                             <label className={labelClass}>Alternate Phone</label>
                             <input
                                 type="tel"
                                 placeholder="e.g. 9876501234"
                                 maxLength={10}
                                 value={form.customerAlternatePhone}
-                                onChange={(e) => setField('customerAlternatePhone', e.target.value)}
+                                onChange={(e) => setField('customerAlternatePhone', e.target.value.replace(/\D/g, ''))}
                                 className={inputClass(Boolean(errors.customerAlternatePhone))}
                             />
                             {errors.customerAlternatePhone && (
@@ -391,8 +381,8 @@ export default function AddWorkPage({
                             )}
                         </div>
 
-                        {/* Customer Email */}
-                        <div>
+                        {/* Row 2: Email Address & City */}
+                        <div className="lg:col-span-3">
                             <label className={labelClass}>Email Address</label>
                             <input
                                 type="email"
@@ -406,8 +396,7 @@ export default function AddWorkPage({
                             )}
                         </div>
 
-                        {/* Customer City */}
-                        <div>
+                        <div className="lg:col-span-3">
                             <label className={labelClass}>
                                 City <span className="text-red-500">*</span>
                             </label>
@@ -423,8 +412,8 @@ export default function AddWorkPage({
                             )}
                         </div>
 
-                        {/* Customer State */}
-                        <div>
+                        {/* Row 3: State & Postal Code / PIN */}
+                        <div className="lg:col-span-3">
                             <label className={labelClass}>State</label>
                             <input
                                 type="text"
@@ -435,21 +424,20 @@ export default function AddWorkPage({
                             />
                         </div>
 
-                        {/* Postal Code */}
-                        <div>
+                        <div className="lg:col-span-3">
                             <label className={labelClass}>Postal Code / PIN</label>
                             <input
                                 type="text"
                                 placeholder="e.g. 600001"
                                 maxLength={6}
                                 value={form.customerPostalCode}
-                                onChange={(e) => setField('customerPostalCode', e.target.value)}
+                                onChange={(e) => setField('customerPostalCode', e.target.value.replace(/\D/g, ''))}
                                 className={inputClass()}
                             />
                         </div>
 
-                        {/* Site Address */}
-                        <div className="sm:col-span-2 lg:col-span-3">
+                        {/* Row 4: Site Address */}
+                        <div className="sm:col-span-2 lg:col-span-6">
                             <label className={labelClass}>
                                 Site / Street Address <span className="text-red-500">*</span>
                             </label>
@@ -480,8 +468,8 @@ export default function AddWorkPage({
                     </div>
 
                     <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                        {/* Service Type */}
-                        <div>
+                        {/* Row 1: Service Type (Full Width so quick-select pills fit on one clean line) */}
+                        <div className="sm:col-span-2 lg:col-span-3">
                             <label className={labelClass}>
                                 Service Type <span className="text-red-500">*</span>
                             </label>
@@ -501,9 +489,9 @@ export default function AddWorkPage({
                                         key={st}
                                         type="button"
                                         onClick={() => setField('serviceType', st)}
-                                        className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition ${form.serviceType === st
-                                            ? 'border-primary bg-primary text-white'
-                                            : 'border-border bg-neutral-light/40 text-muted hover:border-primary/40'
+                                        className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${form.serviceType === st
+                                            ? 'border-primary bg-primary text-white shadow-2xs'
+                                            : 'border-border bg-neutral-light/40 text-muted hover:border-primary/40 hover:text-text'
                                             }`}
                                     >
                                         {st}
@@ -512,31 +500,33 @@ export default function AddWorkPage({
                             </div>
                         </div>
 
-                        {/* AC Name / Brand */}
+                        {/* Row 2: Equipment Brand, Equipment Model, Priority */}
                         <div>
-                            <label className={labelClass}>AC Name / Brand</label>
+                            <label className={labelClass}>
+                                {isGeneralEquipment ? 'Appliance / Equipment Brand' : 'AC Name / Brand'}
+                            </label>
                             <input
                                 type="text"
-                                placeholder="e.g. Daikin, Voltas, LG"
+                                placeholder={isGeneralEquipment ? 'e.g. LG, Samsung, Bosch' : 'e.g. Daikin, Voltas, LG'}
                                 value={form.acName}
                                 onChange={(e) => setField('acName', e.target.value)}
                                 className={inputClass()}
                             />
                         </div>
 
-                        {/* AC Model */}
                         <div>
-                            <label className={labelClass}>AC Model</label>
+                            <label className={labelClass}>
+                                {isGeneralEquipment ? 'Model / Capacity' : 'AC Model'}
+                            </label>
                             <input
                                 type="text"
-                                placeholder="e.g. 1.5 Ton Split Inverter"
+                                placeholder={isGeneralEquipment ? 'e.g. Front Load / Commercial' : 'e.g. 1.5 Ton Split Inverter'}
                                 value={form.acModel}
                                 onChange={(e) => setField('acModel', e.target.value)}
                                 className={inputClass()}
                             />
                         </div>
 
-                        {/* Priority */}
                         <div>
                             <label className={labelClass}>Priority</label>
                             <div className="mt-1.5 flex gap-2">
@@ -551,7 +541,7 @@ export default function AddWorkPage({
                                         key={p.key}
                                         type="button"
                                         onClick={() => setField('priority', p.key)}
-                                        className={`flex-1 rounded-xl border py-2.5 text-xs font-bold capitalize transition ${form.priority === p.key
+                                        className={`flex-1 rounded-xl border py-2.5 text-xs font-bold capitalize transition cursor-pointer ${form.priority === p.key
                                             ? p.key === 'urgent'
                                                 ? 'border-red-500 bg-red-500 text-white shadow-xs'
                                                 : p.key === 'high'
@@ -566,42 +556,37 @@ export default function AddWorkPage({
                             </div>
                         </div>
 
-                        {/* Scheduled Date */}
+                        {/* Row 3: Scheduled Date, Scheduled Time, Estimated Amount */}
                         <div>
                             <label className={labelClass}>
                                 Scheduled Date <span className="text-red-500">*</span>
                             </label>
-                            <div className="relative">
-                                <input
-                                    type="date"
-                                    value={form.scheduledDate}
-                                    onChange={(e) => setField('scheduledDate', e.target.value)}
-                                    className={inputClass(Boolean(errors.scheduledDate))}
-                                />
-                            </div>
+                            <input
+                                type="date"
+                                value={form.scheduledDate}
+                                onChange={(e) => setField('scheduledDate', e.target.value)}
+                                className={inputClass(Boolean(errors.scheduledDate))}
+                            />
                             {errors.scheduledDate && (
                                 <p className="mt-1 text-[11px] font-medium text-red-500">{errors.scheduledDate}</p>
                             )}
                         </div>
 
-                        {/* Scheduled Time */}
                         <div>
                             <label className={labelClass}>Scheduled Time</label>
                             <input
                                 type="time"
-                                step="1"
-                                placeholder="10:30:00"
+                                step="60"
                                 value={form.scheduledTime}
                                 onChange={(e) => setField('scheduledTime', e.target.value)}
                                 className={inputClass()}
                             />
                         </div>
 
-                        {/* Estimated Amount */}
                         <div>
                             <label className={labelClass}>Estimated Amount (₹)</label>
                             <div className="relative">
-                                <span className="pointer-events-none absolute left-3 top-4 text-xs font-bold text-muted">
+                                <span className="pointer-events-none absolute left-3.5 top-4 text-xs font-bold text-muted">
                                     ₹
                                 </span>
                                 <input
@@ -619,7 +604,7 @@ export default function AddWorkPage({
                             )}
                         </div>
 
-                        {/* Assign Technician */}
+                        {/* Row 4: Assign Technician */}
                         <div className="sm:col-span-2 lg:col-span-3">
                             <label className={labelClass}>Assign Technician (Optional)</label>
                             <select
@@ -641,7 +626,7 @@ export default function AddWorkPage({
                             )}
                         </div>
 
-                        {/* Problem Description */}
+                        {/* Row 5: Problem Description */}
                         <div className="sm:col-span-2 lg:col-span-3">
                             <label className={labelClass}>
                                 Problem Description <span className="text-red-500">*</span>
@@ -660,34 +645,40 @@ export default function AddWorkPage({
                     </div>
                 </div>
 
-                {/* Form Actions */}
-                <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-end">
-                    <button
-                        type="button"
-                        onClick={handleCancel}
-                        disabled={isSubmitting}
-                        className="rounded-xl border border-border bg-surface px-5 py-2.5 text-xs font-bold text-text hover:bg-neutral-light disabled:opacity-50 transition"
-                    >
-                        Cancel
-                    </button>
+                {/* Unified Form Footer Card */}
+                <div className="flex flex-col gap-3 rounded-2xl border border-border bg-surface px-5 py-4 shadow-xs sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-xs font-medium text-red-500">
+                        * Required fields
+                    </p>
 
-                    <button
-                        type="submit"
-                        disabled={isSubmitting}
-                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-6 py-2.5 text-xs font-bold text-white hover:bg-primary-hover shadow-xs disabled:opacity-60 transition"
-                    >
-                        {isSubmitting ? (
-                            <>
-                                <RefreshCw size={14} className="animate-spin" />
-                                Submitting to /api/v1/jobs/...
-                            </>
-                        ) : (
-                            <>
-                                <Plus size={15} />
-                                Create Work Order
-                            </>
-                        )}
-                    </button>
+                    <div className="flex flex-col-reverse gap-2.5 sm:flex-row sm:items-center">
+                        <button
+                            type="button"
+                            onClick={handleCancel}
+                            disabled={isSubmitting}
+                            className="rounded-xl border border-border bg-surface px-5 py-2.5 text-xs font-bold text-text hover:bg-neutral-light disabled:opacity-50 transition cursor-pointer"
+                        >
+                            Cancel
+                        </button>
+
+                        <button
+                            type="submit"
+                            disabled={isSubmitting}
+                            className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-6 py-2.5 text-xs font-bold text-white hover:bg-primary-hover shadow-xs disabled:opacity-60 transition cursor-pointer"
+                        >
+                            {isSubmitting ? (
+                                <>
+                                    <RefreshCw size={14} className="animate-spin" />
+                                    Creating Work Order...
+                                </>
+                            ) : (
+                                <>
+                                    <Plus size={15} strokeWidth={2.5} />
+                                    Create Work Order
+                                </>
+                            )}
+                        </button>
+                    </div>
                 </div>
             </form>
         </div>

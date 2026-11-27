@@ -59,6 +59,14 @@ export default function App() {
               }
             />
             <Route
+              path="owner/new"
+              element={
+                <ProtectedRoute allowedRoles={['super_admin', 'superadmin']}>
+                  <OwnerDetails />
+                </ProtectedRoute>
+              }
+            />
+            <Route
               path="users"
               element={
                 <ProtectedRoute allowedRoles={['super_admin', 'superadmin']}>
@@ -75,11 +83,21 @@ export default function App() {
               }
             />
             <Route
+              path="super-admin/technicians/new"
+              element={
+                <ProtectedRoute allowedRoles={['super_admin', 'superadmin']}>
+                  <TechnicianList isSuperAdminView={true} />
+                </ProtectedRoute>
+              }
+            />
+            <Route
               path="super-admin-technicians"
               element={<Navigate to="/super-admin/technicians" replace />}
             />
             <Route path="technician" element={<TechnicianList />} />
+            <Route path="technician/new" element={<TechnicianList />} />
             <Route path="work" element={<WorkList />} />
+            <Route path="work/new" element={<WorkList />} />
             <Route path="transfers" element={<TransferWorkPage />} />
             <Route path="transfer-work" element={<TransferWorkPage />} />
           </Route>

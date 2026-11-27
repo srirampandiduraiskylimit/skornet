@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { PageHeader } from '../context/PageHeaderContext'
 import {
     AlertTriangle,
     Building2,
@@ -41,7 +43,6 @@ import AddOwnerPage from './AddOwnerPage'
 import Toast from '../components/Toast'
 import type { ToastType } from '../components/Toast'
 
-type PageView = 'list' | 'add'
 type StatusTab = 'all' | 'pending' | 'approved' | 'rejected' | 'active' | 'inactive'
 
 interface ViewEditFormData {
@@ -81,9 +82,29 @@ const initialFormData: ViewEditFormData = {
     postal_code: '',
 }
 
+function normalizeLocationLabel(value: string | null | undefined): string {
+    if (!value) return ''
+    return value
+        .trim()
+        .replace(/\bdgl\b/gi, 'Dindigul')
+        .replace(/\btamilnadu\b/gi, 'Tamil Nadu')
+        .replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+function cleanRejectionReason(reason: string | null | undefined): string {
+    if (!reason) return ''
+    const trimmed = reason.trim()
+    if (['non', 'none', 'null', 'undefined', 'n/a', '-'].includes(trimmed.toLowerCase())) {
+        return ''
+    }
+    return trimmed
+}
+
 export default function OwnerDetails() {
     const [owners, setOwners] = useState<Owner[]>([])
-    const [view, setView] = useState<PageView>('list')
+    const location = useLocation()
+    const navigate = useNavigate()
+    const isAddView = location.pathname.endsWith('/new')
     const [statusTab, setStatusTab] = useState<StatusTab>('all')
 
     const [toast, setToast] = useState<{
@@ -192,7 +213,7 @@ export default function OwnerDetails() {
 
         showToast(response.message || 'Owner registered successfully.', 'success')
         setStatusTab('all')
-        setView('list')
+        navigate('/owner')
 
         setRefreshKey((current) => current + 1)
     }
@@ -406,6 +427,7 @@ export default function OwnerDetails() {
     }
 
     // Status counts for toolbar tabs
+    // Status counts for toolbar tabs
     const counts = useMemo(() => {
         const total = owners.length
         const pending = owners.filter(
@@ -417,14 +439,21 @@ export default function OwnerDetails() {
         const rejected = owners.filter(
             (o) => (o.approval_status || o.approvalStatus || '').toLowerCase() === 'rejected',
         ).length
-        const active = owners.filter((o) => Boolean(o.isActive ?? o.is_active)).length
+        const active = owners.filter((o) => {
+            const app = (o.approval_status || o.approvalStatus || 'pending').toLowerCase()
+            return app === 'approved' && Boolean(o.isActive ?? o.is_active)
+        }).length
         const inactive = total - active
         return { all: total, pending, approved, rejected, active, inactive }
     }, [owners])
 
-    // Unique cities count
+    // Unique cities count (normalized so 'dgl' and 'Dindigul' don't double-count)
     const uniqueCitiesCount = useMemo(() => {
-        const set = new Set(owners.map((o) => o.city?.trim()).filter(Boolean))
+        const set = new Set(
+            owners
+                .map((o) => normalizeLocationLabel(o.city).toLowerCase())
+                .filter(Boolean),
+        )
         return set.size
     }, [owners])
 
@@ -446,10 +475,16 @@ export default function OwnerDetails() {
             )
         }
         if (statusTab === 'active') {
-            return owners.filter((o) => Boolean(o.isActive ?? o.is_active))
+            return owners.filter((o) => {
+                const app = (o.approval_status || o.approvalStatus || 'pending').toLowerCase()
+                return app === 'approved' && Boolean(o.isActive ?? o.is_active)
+            })
         }
         if (statusTab === 'inactive') {
-            return owners.filter((o) => !Boolean(o.isActive ?? o.is_active))
+            return owners.filter((o) => {
+                const app = (o.approval_status || o.approvalStatus || 'pending').toLowerCase()
+                return !(app === 'approved' && Boolean(o.isActive ?? o.is_active))
+            })
         }
         return owners
     }, [owners, statusTab])
@@ -464,6 +499,7 @@ export default function OwnerDetails() {
     ]
 
     // Columns definition with sorting, filtering, hiding, and resizing (matching Technician page)
+    // Columns definition with sorting, filtering, hiding, and resizing (matching Technician page)
     const columns: ColumnDef<Owner>[] = useMemo(
         () => [
             {
@@ -477,18 +513,13 @@ export default function OwnerDetails() {
                     const name = row.companyName || row.businessName || row.business_name || '—'
                     const gst = row.gstNo || row.gst_number
                     return (
-                        <div className="flex items-center gap-2.5">
-                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-light text-xs font-extrabold text-primary ring-1 ring-primary/20 shadow-2xs">
-                                {name.slice(0, 1).toUpperCase()}
-                            </div>
-                            <div className="min-w-0">
-                                <p className="truncate text-xs font-bold text-text hover:text-primary transition-colors">
-                                    {name}
-                                </p>
-                                <p className="truncate text-[11px] text-muted font-mono mt-0.5">
-                                    {gst ? `GST: ${gst}` : 'GST not provided'}
-                                </p>
-                            </div>
+                        <div className="min-w-0">
+                            <p className="truncate text-xs font-bold text-text hover:text-primary transition-colors">
+                                {name}
+                            </p>
+                            <p className="truncate text-[11px] text-muted font-mono mt-0.5">
+                                {gst ? `GST: ${gst}` : 'GST not provided'}
+                            </p>
                         </div>
                     )
                 },
@@ -514,14 +545,8 @@ export default function OwnerDetails() {
                         row.fullName ||
                         row.full_name ||
                         '—'
-                    const role = row.roleName || row.role_name || 'Admin'
                     return (
-                        <div>
-                            <p className="text-xs font-semibold text-text">{personName}</p>
-                            <span className="inline-flex items-center rounded-md bg-neutral-light px-1.5 py-0.5 text-[10px] font-medium text-muted mt-0.5">
-                                {role}
-                            </span>
-                        </div>
+                        <p className="text-xs font-semibold text-text">{personName}</p>
                     )
                 },
             },
@@ -573,13 +598,13 @@ export default function OwnerDetails() {
                     const pan = row.panNo || row.pan_number
                     const gst = row.gstNo || row.gst_number
                     return (
-                        <div className="space-y-0.5 font-mono text-[11px]">
-                            <p className="text-text">
-                                <span className="text-muted mr-1 font-sans text-[10px]">PAN:</span>
+                        <div className="space-y-0.5 font-mono text-xs">
+                            <p className="text-text font-medium">
+                                <span className="text-muted mr-1 font-sans text-[11px]">PAN:</span>
                                 {pan || '—'}
                             </p>
                             <p className="text-muted">
-                                <span className="text-muted mr-1 font-sans text-[10px]">GST:</span>
+                                <span className="text-muted mr-1 font-sans text-[11px]">GST:</span>
                                 {gst || '—'}
                             </p>
                         </div>
@@ -597,18 +622,23 @@ export default function OwnerDetails() {
                 enableFiltering: true,
                 filterType: 'text',
                 cell: ({ row }) => {
-                    const cityState = [row.city, row.state].filter(Boolean).join(', ')
+                    const cityState = [
+                        normalizeLocationLabel(row.city),
+                        normalizeLocationLabel(row.state),
+                    ]
+                        .filter(Boolean)
+                        .join(', ')
                     const pin = row.postal_code || row.pincode
                     const address = row.address || row.registeredAddress || row.addressLine
                     return (
-                        <div className="max-w-[200px] text-xs">
+                        <div className="max-w-[210px] text-xs">
                             <p className="flex items-center gap-1 font-semibold text-text">
                                 <MapPin size={12} className="text-muted shrink-0" />
-                                <span>{cityState || '—'}</span>
-                                {pin && <span className="text-muted font-normal">({pin})</span>}
+                                <span className="truncate">{cityState || '—'}</span>
+                                {pin && <span className="text-muted font-normal shrink-0">({pin})</span>}
                             </p>
                             {address && (
-                                <p className="truncate text-[11px] text-muted" title={address}>
+                                <p className="truncate text-[11px] text-muted mt-0.5" title={address}>
                                     {address}
                                 </p>
                             )}
@@ -639,15 +669,19 @@ export default function OwnerDetails() {
                         )
                     }
                     if (status === 'rejected') {
+                        const reason = cleanRejectionReason(row.rejection_reason || row.rejectionReason)
                         return (
                             <div className="space-y-0.5">
-                                <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-200">
+                                <span
+                                    title={reason ? `Reason: ${reason}` : 'Registration Rejected'}
+                                    className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-200"
+                                >
                                     <XCircle size={12} className="shrink-0 text-rose-600" />
                                     Rejected
                                 </span>
-                                {row.rejection_reason && (
-                                    <p className="max-w-[130px] truncate text-[10px] text-rose-600 font-medium" title={row.rejection_reason}>
-                                        {row.rejection_reason}
+                                {reason && (
+                                    <p className="max-w-[130px] truncate text-[10px] text-rose-600 font-medium" title={reason}>
+                                        {reason}
                                     </p>
                                 )}
                             </div>
@@ -664,7 +698,10 @@ export default function OwnerDetails() {
             {
                 id: 'status',
                 header: 'Status',
-                accessorFn: (o) => (Boolean(o.isActive ?? o.is_active) ? 'Active' : 'Inactive'),
+                accessorFn: (o) => {
+                    const app = (o.approval_status || o.approvalStatus || 'pending').toLowerCase()
+                    return app === 'approved' && Boolean(o.isActive ?? o.is_active) ? 'Active' : 'Inactive'
+                },
                 enableSorting: true,
                 enableFiltering: true,
                 filterType: 'select',
@@ -673,7 +710,8 @@ export default function OwnerDetails() {
                     { label: 'Inactive', value: 'Inactive' },
                 ],
                 cell: ({ row }) => {
-                    const isActive = Boolean(row.isActive ?? row.is_active)
+                    const app = (row.approval_status || row.approvalStatus || 'pending').toLowerCase()
+                    const isActive = app === 'approved' && Boolean(row.isActive ?? row.is_active)
                     return (
                         <span
                             className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${isActive
@@ -773,44 +811,52 @@ export default function OwnerDetails() {
         ],
         [menuAnchor, actionLoadingId, approvingOwnerId],
     )
-
-    if (view === 'add') {
-        return (
-            <AddOwnerPage
-                existing={owners}
-                onBack={() => {
-                    setView('list')
+                              
+            const headerActions = useMemo(
+        () => (
+            <button
+                type="button"
+                onClick={() => {
                     setErrorMessage('')
+                    navigate('/owner/new')
                 }}
-                onSave={handleAddOwner}
-            />
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.98] cursor-pointer"
+            >
+                <Plus size={15} strokeWidth={2.5} />
+                <span>Add Owner</span>
+            </button>
+        ),
+        [navigate],
+    )
+
+    if (isAddView) {
+        return (
+            <>
+                <PageHeader
+                    title="Create Business Owner"
+                    subtitle="Register a new business owner profile and platform administrator account."
+                />
+                <AddOwnerPage
+                    existing={owners}
+                    onBack={() => {
+                        navigate('/owner')
+                        setErrorMessage('')
+                    }}
+                    onSave={handleAddOwner}
+                />
+            </>
         )
     }
 
     return (
         <div className="w-full space-y-4 sm:space-y-5">
             {/* Header + Add Button */}
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                    <h1 className="text-xl font-extrabold tracking-tight text-text sm:text-2xl">
-                        Owner Management
-                    </h1>
-                    <p className="text-xs text-muted">
-                        Business owners, registration profiles, tax compliance, and platform account status.
-                    </p>
-                </div>
-
-                <button
-                    type="button"
-                    onClick={() => {
-                        setErrorMessage('')
-                        setView('add')
-                    }}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.98] cursor-pointer"
-                >
-                    <Plus size={15} strokeWidth={2.5} />
-                    <span>Add Owner</span>
-                </button>
+            <div className="w-full space-y-4 sm:space-y-5">
+            <PageHeader
+                title="Owner Management"
+                subtitle="Business owners, registration profiles, tax compliance, and platform account status."
+                actions={headerActions}
+            />
             </div>
 
             {/* Floating Toast Notification */}
@@ -865,25 +911,21 @@ export default function OwnerDetails() {
 
                 <div
                     onClick={() => setStatusTab('pending')}
-                    className={`group rounded-2xl border bg-surface p-4 shadow-card transition-all cursor-pointer ${
-                        counts.pending > 0
-                            ? 'border-amber-300 bg-amber-50/30 hover:border-amber-400 ring-2 ring-amber-200/50'
-                            : 'border-border hover:border-amber-300'
-                    }`}
+                    className="group rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-amber-300 transition-all cursor-pointer"
                 >
                     <div className="flex items-center justify-between">
                         <div>
                             <div className="flex items-center gap-1.5">
-                                <p className="text-xs font-semibold text-amber-800">Pending Approval</p>
+                                <p className="text-xs font-semibold text-muted">Pending Approval</p>
                                 {counts.pending > 0 && (
-                                    <span className="flex h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
+                                    <span className="flex h-2 w-2 rounded-full bg-amber-500" />
                                 )}
                             </div>
-                            <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-amber-700">
+                            <p className="mt-1.5 text-2xl font-extrabold tracking-tight text-amber-600">
                                 {counts.pending}
                             </p>
                         </div>
-                        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 ring-1 ring-amber-300">
+                        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-amber-50 text-amber-600 ring-1 ring-amber-200">
                             <Clock size={22} />
                         </div>
                     </div>
@@ -937,6 +979,7 @@ export default function OwnerDetails() {
                     columns={columns}
                     getRowId={(o) => String(o.id)}
                     onRowClick={(o) => handleOpenViewEdit(o)}
+                    exportFileName="owners"
                     initialPageSize={10}
                     pageSizeOptions={[5, 10, 20, 50]}
                     topToolbarSlot={
