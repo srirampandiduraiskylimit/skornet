@@ -513,12 +513,12 @@ export default function OwnerDetails() {
                     const name = row.companyName || row.businessName || row.business_name || '—'
                     const gst = row.gstNo || row.gst_number
                     return (
-                        <div className="min-w-0">
-                            <p className="truncate text-xs font-bold text-text hover:text-primary transition-colors">
-                                {name}
+                        <div className="max-w-[160px] min-w-0">
+                            <p className="truncate text-xs font-bold text-text hover:text-primary transition-colors" title={name}>
+                              {name}
                             </p>
-                            <p className="truncate text-[11px] text-muted font-mono mt-0.5">
-                                {gst ? `GST: ${gst}` : 'GST not provided'}
+                            <p className="truncate text-[11px] text-muted font-mono mt-0.5" title={gst || ''}>
+                              {gst ? `GST: ${gst}` : 'GST not provided'}
                             </p>
                         </div>
                     )
@@ -573,15 +573,15 @@ export default function OwnerDetails() {
                     const email = row.businessEmail || row.business_email || row.email
                     const phone = row.contact_phone || row.mobileNo || row.phone
                     return (
-                        <div className="space-y-0.5 text-xs">
-                            <p className="flex items-center gap-1.5 text-text">
-                                <Mail size={12} className="text-muted shrink-0" />
-                                <span className="truncate">{email || '—'}</span>
-                            </p>
-                            <p className="flex items-center gap-1.5 text-muted tabular-nums">
-                                <Phone size={12} className="text-muted shrink-0" />
-                                <span>{phone ? `+91 ${phone}` : '—'}</span>
-                            </p>
+                        <div className="max-w-[170px] space-y-0.5 text-xs">
+                          <p className="flex items-center gap-1.5 text-text" title={email || ''}>
+                          <Mail size={12} className="text-muted shrink-0" />
+                          <span className="truncate">{email || '—'}</span>
+                          </p>
+                          <p className="flex items-center gap-1.5 text-muted tabular-nums">
+                          <Phone size={12} className="text-muted shrink-0" />
+                          <span className="truncate">{phone ? `+91 ${phone}` : '—'}</span>
+                          </p>
                         </div>
                     )
                 },
@@ -631,7 +631,7 @@ export default function OwnerDetails() {
                     const pin = row.postal_code || row.pincode
                     const address = row.address || row.registeredAddress || row.addressLine
                     return (
-                        <div className="max-w-[210px] text-xs">
+                        <div className="max-w-[165px] text-xs">
                             <p className="flex items-center gap-1 font-semibold text-text">
                                 <MapPin size={12} className="text-muted shrink-0" />
                                 <span className="truncate">{cityState || '—'}</span>

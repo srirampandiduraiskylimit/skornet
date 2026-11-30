@@ -198,7 +198,7 @@ export default function TransferWorkPage() {
                 enableFiltering: true,
                 filterType: 'text',
                 cell: ({ row }) => (
-                    <div className="min-w-0 text-xs">
+                    <div className="max-w-[155px] min-w-0 text-xs">
                         <p className="font-bold text-text truncate">{row.customer_name || 'Customer'}</p>
                         {row.customer_phone && (
                             <p className="flex items-center gap-1.5 text-[11px] text-muted tabular-nums mt-0.5">
@@ -223,7 +223,7 @@ export default function TransferWorkPage() {
                 enableFiltering: true,
                 filterType: 'text',
                 cell: ({ row }) => (
-                    <div className="max-w-[210px] text-xs">
+                    <div className="max-w-[150px] text-xs">
                         <p className="font-bold text-text truncate">{row.service_type || 'AC Repair'}</p>
                         <p className="text-[11px] text-muted truncate mt-0.5" title={row.problem_description || ''}>
                             {row.problem_description || 'No detailed issue noted'}
@@ -239,7 +239,7 @@ export default function TransferWorkPage() {
                 enableFiltering: true,
                 filterType: 'text',
                 cell: ({ row }) => (
-                    <div className="max-w-[210px] text-xs">
+                    <div className="max-w-[160px] text-xs">
                         <div className="rounded-lg border border-blue-500/20 bg-blue-500/5 px-2.5 py-1.5 text-[11px] text-blue-700">
                             <p className="font-medium line-clamp-2" title={row.transfer_reason || ''}>
                                 {row.transfer_reason || 'No specific reason stated'}
@@ -268,7 +268,7 @@ export default function TransferWorkPage() {
                         return <span className="text-xs text-muted">—</span>
                     }
                     return (
-                        <div className="max-w-[190px] text-xs">
+                        <div className="max-w-[150px] text-xs">
                             {cityState || pin ? (
                                 <>
                                     <p className="flex items-center gap-1 font-semibold text-text">
@@ -300,7 +300,7 @@ export default function TransferWorkPage() {
                 enableFiltering: true,
                 filterType: 'text',
                 cell: ({ row }) => (
-                    <div className="text-xs whitespace-nowrap">
+                    <div className="text-xs">
                         <div className="flex items-center gap-1.5 text-text font-medium text-[11px]">
                             <CalendarDays size={12} className="text-muted shrink-0" />
                             <span>{formatDate(row.scheduled_date)}</span>

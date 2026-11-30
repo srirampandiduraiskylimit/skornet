@@ -112,6 +112,8 @@ export interface UpdateJobPayload {
     scheduled_time?: string
     estimated_amount?: number
     status?: string
+    incentives?: JobIncentiveItem[]
+    quantity?: number
     technician_id?: number | string | null
     remarks?: string
 }
@@ -155,6 +157,26 @@ export interface JobTransferRecord {
     estimated_amount?: number | null
 }
 
+export interface JobIncentiveItem {
+    id: string
+    description: string
+    qty_meter: string
+    per_qty_price: number
+    unit_incentive: number
+    calculated_incentive: number
+    amount: number
+}
+
+export interface JobIncentiveItem {
+    id: string
+    description: string
+    qty_meter: string
+    per_qty_price: number
+    unit_incentive: number
+    calculated_incentive: number
+    amount: number
+}
+
 export interface JobResponse {
     id: string | number
     job_number: string
@@ -177,6 +199,8 @@ export interface JobResponse {
     scheduled_time?: string | null
     estimated_amount?: number | null
     status: string
+    incentives?: JobIncentiveItem[]
+    quantity?: number
     technician_id?: string | number | null
     technician_name?: string | null
     created_at?: string
@@ -299,3 +323,11 @@ export interface BulkImportResponse {
     [key: string]: unknown
 }
 
+export interface JobIncentiveItem {
+    id: string
+    description: string
+    qty_meter: string
+    per_qty_price: number
+    incentive_added: number
+    amount: number
+}

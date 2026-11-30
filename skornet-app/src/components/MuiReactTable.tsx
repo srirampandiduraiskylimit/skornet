@@ -478,9 +478,9 @@ export default function MuiReactTable<T>({
 
     // Density padding classes
     const densityClasses = {
-        compact: 'py-1.5 px-4 text-xs',
-        standard: 'py-2.5 px-4 text-sm',
-        comfortable: 'py-3.5 px-4 text-sm',
+    compact: 'py-1.5 px-2.5 text-xs',
+    standard: 'py-2.5 px-2.5 text-xs',
+    comfortable: 'py-3.5 px-3 text-sm',
     }[density]
 
     return (
@@ -704,8 +704,8 @@ export default function MuiReactTable<T>({
             {/* ------------------------------------------------------------------ */}
             {/* Table Area: Single-Row Header [Title + Sort + ⋮] + Search Inputs   */}
             {/* ------------------------------------------------------------------ */}
-            <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left">
+            <div className="w-full overflow-x-auto lg:overflow-x-visible">
+               <table className="w-full border-collapse text-left">
                     <thead>
                         {/* Main Header Row: Title + Sort Icon + Three-Dot Menu all inline */}
                         <tr className="bg-[#dbe5f2] text-[#133d6b] border-b border-[#c4d4e6] select-none">
@@ -740,7 +740,7 @@ export default function MuiReactTable<T>({
                                             width: typeof customWidth === 'number' ? `${customWidth}px` : customWidth,
                                             minWidth: col.minWidth ? `${col.minWidth}px` : undefined,
                                         }}
-                                        className={`relative border-r border-[#c2d3e4] last:border-r-0 px-4 py-2.5 text-xs font-bold transition-colors ${alignClass}`}
+                                        className={`relative border-r border-[#c2d3e4] last:border-r-0 px-2.5 py-2 text-xs font-bold transition-colors ${alignClass}`}
                                     >
                                         <div
                                             className={`flex items-center gap-1.5 ${
@@ -931,72 +931,73 @@ export default function MuiReactTable<T>({
 
                                     return (
                                         <td
-                                            key={`filter-${col.id}`}
-                                            className="border-r border-[#c4d4e6] last:border-r-0 px-3 py-1.5"
+                                           key={`filter-${col.id}`}
+                                           className="border-r border-[#c4d4e6] last:border-r-0 px-2 py-1.5"
                                         >
                                             {canFilter ? (
-                                                col.filterType === 'select' ? (
-                                                    <select
-                                                        value={filterVal}
-                                                        onChange={(e) => {
-                                                            setColumnFilters((prev) => ({
-                                                                ...prev,
-                                                                [col.id]: e.target.value,
-                                                            }))
-                                                            setPage(1)
-                                                        }}
-                                                        aria-label={`Search ${col.header}`}
-                                                        className="w-full rounded-md border border-border bg-surface px-2 py-1 text-xs font-medium text-text outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 cursor-pointer"
-                                                    >
-                                                        <option value="">All</option>
-                                                        {(derivedFilterOptions[col.id] || []).map((opt) => (
-                                                            <option key={opt.value} value={opt.value}>
-                                                                {opt.label}
-                                                            </option>
-                                                        ))}
-                                                    </select>
-                                                ) : (
-                                                    <div className="relative flex items-center">
-                                                        <Search
-                                                            size={11}
-                                                            className="pointer-events-none absolute left-2 text-muted/70"
-                                                        />
-                                                        <input
-                                                            type="text"
-                                                            value={filterVal}
-                                                            onChange={(e) => {
-                                                                setColumnFilters((prev) => ({
-                                                                    ...prev,
-                                                                    [col.id]: e.target.value,
-                                                                }))
-                                                                setPage(1)
-                                                            }}
-                                                            placeholder={`Search ${col.header}...`}
-                                                            aria-label={`Search ${col.header}`}
-                                                            className="w-full rounded-md border border-border bg-surface py-1 pl-6 pr-6 text-xs text-text placeholder:text-muted/65 outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
-                                                        />
-                                                        {filterVal && (
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => {
-                                                                    setColumnFilters((prev) => ({
-                                                                        ...prev,
-                                                                        [col.id]: '',
-                                                                    }))
-                                                                    setPage(1)
-                                                                }}
-                                                                className="absolute right-1.5 text-muted hover:text-text cursor-pointer"
-                                                                title="Clear search"
-                                                            >
-                                                                <X size={11} />
-                                                            </button>
-                                                        )}
-                                                    </div>
-                                                )
-                                            ) : (
-                                                <div className="h-6" />
-                                            )}
-                                        </td>
+        col.filterType === 'select' ? (
+            <select
+                value={filterVal}
+                onChange={(e) => {
+                    setColumnFilters((prev) => ({
+                        ...prev,
+                        [col.id]: e.target.value,
+                    }))
+                    setPage(1)
+                }}
+                aria-label={`Search ${col.header}`}
+                className="w-full min-w-0 rounded-md border border-border bg-surface px-1.5 py-1 text-[11px] font-medium text-text outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 cursor-pointer"
+            >
+                <option value="">All</option>
+                {(derivedFilterOptions[col.id] || []).map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                    </option>
+                ))}
+            </select>
+        ) : (
+            <div className="relative flex min-w-0 items-center">
+                <Search
+                    size={11}
+                    className="pointer-events-none absolute left-2 text-muted/70"
+                />
+                <input
+                    type="text"
+                    size={1}
+                    value={filterVal}
+                    onChange={(e) => {
+                        setColumnFilters((prev) => ({
+                            ...prev,
+                            [col.id]: e.target.value,
+                        }))
+                        setPage(1)
+                    }}
+                    placeholder={`Search...`}
+                    aria-label={`Search ${col.header}`}
+                    className="w-full min-w-0 rounded-md border border-border bg-surface py-1 pl-6 pr-5 text-[11px] text-text placeholder:text-muted/65 outline-none focus:border-primary focus:ring-1 focus:ring-primary/20"
+                />
+                {filterVal && (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setColumnFilters((prev) => ({
+                                ...prev,
+                                [col.id]: '',
+                            }))
+                            setPage(1)
+                        }}
+                        className="absolute right-1.5 text-muted hover:text-text cursor-pointer"
+                        title="Clear search"
+                    >
+                        <X size={11} />
+                    </button>
+                )}
+            </div>
+        )
+    ) : (
+        <div className="h-6" />
+    )}
+</td>
                                     )
                                 })}
                             </tr>
