@@ -478,7 +478,7 @@ export default function TechnicianList({
             },
             {
                 id: 'owner',
-                header: isSuperAdmin ? 'Pool / Organization' : 'Owner',
+                header: 'Owner',
                 accessorFn: (t) =>
                     `${t.ownerName || 'Skornet In-House'} ${t.ownerEmail ?? ''} ${t.ownerPhone ?? ''}`,
                 enableSorting: true,
@@ -1158,7 +1158,7 @@ export default function TechnicianList({
 
                                     <div className="rounded-xl border border-primary/25 bg-primary-light/25 p-3.5 sm:col-span-2">
                                         <span className="text-[11px] font-bold uppercase text-primary flex items-center gap-1.5">
-                                            <Building2 size={13} /> Organization / Pool
+                                            <Building2 size={13} /> Owner Name 
                                         </span>
                                         <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
                                             <p className="text-xs font-bold text-text">

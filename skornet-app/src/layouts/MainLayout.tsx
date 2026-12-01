@@ -15,11 +15,7 @@ export default function MainLayout() {
             <div className="fixed inset-0 flex overflow-hidden bg-background text-text">
                 <Sidebar open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
 
-                <div
-                    className={`flex min-w-0 flex-1 flex-col h-full overflow-hidden transition-all duration-300 ease-in-out ${
-                        sidebarOpen ? 'lg:pl-64' : 'lg:pl-0'
-                    }`}
-                >
+                <div className="flex min-w-0 flex-1 flex-col h-full overflow-hidden">
                     <Navbar
                         onMenuClick={() => setSidebarOpen(true)}
                         showMenuButton={!sidebarOpen}

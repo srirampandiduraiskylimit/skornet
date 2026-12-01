@@ -231,15 +231,20 @@ export default function MuiReactTable<T>({
         }
     }
 
-    // Close all open popups on outside click or escape
-    const containerRef = useRef<HTMLDivElement>(null)
+    // Close all open popups on any click outside the active menu/trigger or on Escape
     useEffect(() => {
+        const hasOpenMenu =
+            isDensityMenuOpen || isColVisibilityOpen || activeMenuColId !== null
+        if (!hasOpenMenu) return
+
         const handleClickOutside = (e: MouseEvent) => {
-            if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-                setIsDensityMenuOpen(false)
-                setIsColVisibilityOpen(false)
-                setActiveMenuColId(null)
+            const target = e.target as HTMLElement | null
+            if (target?.closest('[data-mrt-popup-root="true"]')) {
+                return
             }
+            setIsDensityMenuOpen(false)
+            setIsColVisibilityOpen(false)
+            setActiveMenuColId(null)
         }
         const handleKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') {
@@ -254,7 +259,7 @@ export default function MuiReactTable<T>({
             document.removeEventListener('mousedown', handleClickOutside)
             document.removeEventListener('keydown', handleKeyDown)
         }
-    }, [])
+    }, [isDensityMenuOpen, isColVisibilityOpen, activeMenuColId])
 
     // Column resizing mouse event listeners
     useEffect(() => {
@@ -484,10 +489,7 @@ export default function MuiReactTable<T>({
     }[density]
 
     return (
-        <section
-            ref={containerRef}
-            className="relative overflow-hidden rounded-xl border border-border/80 bg-surface shadow-xs transition-all"
-        >
+        <section className="relative overflow-hidden rounded-xl border border-border/80 bg-surface shadow-xs transition-all">
             {/* ------------------------------------------------------------------ */}
             {/* Top Toolbar (Tabs on Left, Excel Download + Columns + Density)     */}
             {/* ------------------------------------------------------------------ */}
@@ -528,7 +530,7 @@ export default function MuiReactTable<T>({
 
                     {/* Columns Visibility Icon */}
                     {enableColumnVisibility && (
-                        <div className="relative">
+                        <div className="relative" data-mrt-popup-root="true">
                             <button
                                 type="button"
                                 onClick={() => {
@@ -636,7 +638,7 @@ export default function MuiReactTable<T>({
 
                     {/* Density Toggle Icon */}
                     {enableDensityToggle && (
-                        <div className="relative">
+                        <div className="relative" data-mrt-popup-root="true">
                             <button
                                 type="button"
                                 onClick={() => {
@@ -799,11 +801,13 @@ export default function MuiReactTable<T>({
 
                                             {/* Right: Three-Dot Column Options Menu (⋮) */}
                                             {!isActionCol && (
-                                                <div className="relative shrink-0">
+                                                <div className="relative shrink-0" data-mrt-popup-root="true">
                                                     <button
                                                         type="button"
                                                         onClick={(e) => {
                                                             e.stopPropagation()
+                                                            setIsColVisibilityOpen(false)
+                                                            setIsDensityMenuOpen(false)
                                                             setActiveMenuColId(
                                                                 activeMenuColId === col.id ? null : col.id,
                                                             )
