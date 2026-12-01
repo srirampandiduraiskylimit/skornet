@@ -6,6 +6,7 @@ import { initials } from '../utils/owner.shared'
 
 interface NavbarProps {
     onMenuClick: () => void
+    showMenuButton?: boolean
 }
 
 interface RouteMeta {
@@ -64,7 +65,7 @@ const defaultRouteMeta: Record<string, RouteMeta> = {
     },
 }
 
-export default function Navbar({ onMenuClick }: NavbarProps) {
+export default function Navbar({ onMenuClick, showMenuButton = true }: NavbarProps) {
     const { pathname } = useLocation()
     const { user, isOwner, isSuperAdmin, isAdmin, roleTitle, logout } = useAuth()
     const pageHeader = usePageHeader()
@@ -102,14 +103,16 @@ export default function Navbar({ onMenuClick }: NavbarProps) {
         <header className="sticky top-0 z-30 flex min-h-16 shrink-0 items-center justify-between gap-4 border-b border-border bg-surface px-4 py-2.5 sm:px-6">
             {/* Left: Mobile Menu + Page Title & Subtitle */}
             <div className="flex min-w-0 flex-1 items-center gap-3">
-                <button
-                    type="button"
-                    onClick={onMenuClick}
-                    aria-label="Open sidebar"
-                    className="shrink-0 rounded-lg p-2 text-text hover:bg-background lg:hidden"
-                >
-                    <Menu size={22} />
-                </button>
+                {showMenuButton && (
+            <button
+               type="button"
+               onClick={onMenuClick}
+               aria-label="Open sidebar"
+               className="rounded-lg p-2 text-muted hover:bg-neutral-light hover:text-text transition cursor-pointer"
+            >
+               <Menu size={20} />
+            </button>
+            )}
 
                 <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2.5">

@@ -42,6 +42,7 @@ interface AddOwnerPageProps {
 interface FieldProps {
     id: keyof OwnerForm
     label: string
+    hint?: string
     value: string
     placeholder: string
     error?: string
@@ -56,6 +57,7 @@ interface FieldProps {
 function FormField({
     id,
     label,
+    hint,
     value,
     placeholder,
     error,
@@ -70,13 +72,20 @@ function FormField({
 
     return (
         <div id={`field-${fieldId}`} className="min-w-0">
-            <label
-                htmlFor={fieldId}
-                className="mb-1.5 block text-xs font-bold text-text"
-            >
-                {label}
-                {required && <span className="ml-1 text-red-500">*</span>}
-            </label>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label
+                    htmlFor={fieldId}
+                    className="block text-xs font-bold text-text"
+                >
+                    {label}
+                    {required && <span className="ml-1 text-red-500">*</span>}
+                </label>
+                {hint && (
+                    <span className="text-[10px] font-semibold text-muted tabular-nums">
+                        {hint}
+                    </span>
+                )}
+            </div>
 
             <div className="relative">
                 {icon && (
@@ -97,14 +106,17 @@ function FormField({
                     aria-invalid={Boolean(error)}
                     aria-describedby={error ? `${fieldId}-error` : undefined}
                     onChange={(event) => onChange(event.target.value)}
-                    className={`w-full rounded-xl border px-3.5 py-2.5 text-xs font-medium text-text outline-none transition placeholder:text-muted/70 focus:ring-2 ${icon ? 'pl-10' : ''
-                        } ${disabled
+                    className={`w-full rounded-xl border px-3.5 py-2.5 text-xs font-medium text-text outline-none transition placeholder:text-muted/70 focus:ring-2 ${
+                        icon ? 'pl-10' : ''
+                    } ${
+                        disabled
                             ? 'cursor-not-allowed border-border bg-neutral-light/50 text-muted'
                             : 'bg-surface'
-                        } ${error
+                    } ${
+                        error
                             ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
                             : 'border-border focus:border-primary focus:ring-primary/20'
-                        }`}
+                    }`}
                 />
             </div>
 
@@ -168,11 +180,13 @@ function FormTextArea({
                     aria-invalid={Boolean(error)}
                     aria-describedby={error ? `${fieldId}-error` : undefined}
                     onChange={(event) => onChange(event.target.value)}
-                    className={`w-full resize-y rounded-xl border bg-surface px-3.5 py-2.5 text-xs font-medium text-text outline-none transition placeholder:text-muted/70 focus:ring-2 ${icon ? 'pl-10' : ''
-                        } ${error
+                    className={`w-full resize-y rounded-xl border bg-surface px-3.5 py-2.5 text-xs font-medium text-text outline-none transition placeholder:text-muted/70 focus:ring-2 ${
+                        icon ? 'pl-10' : ''
+                    } ${
+                        error
                             ? 'border-red-500 focus:border-red-500 focus:ring-red-500/20'
                             : 'border-border focus:border-primary focus:ring-primary/20'
-                        }`}
+                    }`}
                 />
             </div>
 
@@ -235,6 +249,16 @@ export default function AddOwnerPage({
                 delete updated.businessEmail
                 return updated
             })
+        } else {
+            setForm((prev) => ({
+                ...prev,
+                contactPersonName: prev.contactPersonName === prev.ownerName ? '' : prev.contactPersonName,
+                contact_person_name: prev.contact_person_name === prev.ownerName ? '' : prev.contact_person_name,
+                contactPhone: prev.contactPhone === prev.mobileNo ? '' : prev.contactPhone,
+                contact_phone: prev.contact_phone === prev.mobileNo ? '' : prev.contact_phone,
+                businessEmail: prev.businessEmail === prev.email ? '' : prev.businessEmail,
+                business_email: prev.business_email === prev.email ? '' : prev.business_email,
+            }))
         }
     }
 
@@ -752,6 +776,7 @@ export default function AddOwnerPage({
                             <FormField
                                 id="panNo"
                                 label="PAN Number"
+                                hint={`${form.panNo.length}/10`}
                                 value={form.panNo}
                                 placeholder="e.g. ABCDE1234F"
                                 error={errors.panNo}
@@ -768,6 +793,7 @@ export default function AddOwnerPage({
                             <FormField
                                 id="gstNo"
                                 label="GST Number (15-character GSTIN)"
+                                hint={`${form.gstNo.length}/15`}
                                 value={form.gstNo}
                                 placeholder="e.g. 33ABCDE1234F1Z5"
                                 error={errors.gstNo}
@@ -811,46 +837,65 @@ export default function AddOwnerPage({
                     </div>
 
                     <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2">
-                        <div className="sm:col-span-2">
-                            <FormField
-                                id="contactPersonName"
-                                label="Contact Person Name"
-                                value={sameAsOwner ? form.ownerName : form.contactPersonName}
-                                placeholder="Enter contact person's name"
-                                error={errors.contactPersonName}
-                                required
-                                disabled={sameAsOwner}
-                                icon={<UserCheck size={15} />}
-                                onChange={(value) => updateField('contactPersonName', value)}
-                            />
-                        </div>
+                        {sameAsOwner ? (
+                            <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/20 bg-primary-light/15 px-4 py-3 text-xs">
+                                <div className="flex items-center gap-2 font-semibold text-text">
+                                    <CheckCircle2 size={15} className="text-primary shrink-0" />
+                                    <span>Primary contact synced with Owner Account Info:</span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium text-muted">
+                                    <span className="font-bold text-text">
+                                        {form.ownerName.trim() || 'Name not entered yet'}
+                                    </span>
+                                    <span>•</span>
+                                    <span className="tabular-nums">
+                                        {form.mobileNo ? `+91 ${form.mobileNo}` : 'Phone not entered'}
+                                    </span>
+                                    <span>•</span>
+                                    <span>{form.email.trim() || 'Email not entered'}</span>
+                                </div>
+                            </div>
+                        ) : (
+                            <>
+                                <div className="sm:col-span-2">
+                                    <FormField
+                                        id="contactPersonName"
+                                        label="Contact Person Name"
+                                        value={form.contactPersonName}
+                                        placeholder="Enter contact person's name"
+                                        error={errors.contactPersonName}
+                                        required
+                                        icon={<UserCheck size={15} />}
+                                        onChange={(value) => updateField('contactPersonName', value)}
+                                    />
+                                </div>
 
-                        <FormField
-                            id="contactPhone"
-                            label="Contact Phone"
-                            value={sameAsOwner ? (form.mobileNo ?? '') : (form.contactPhone ?? '')}
-                            placeholder="e.g. 9876543210"
-                            error={errors.contactPhone}
-                            required
-                            disabled={sameAsOwner}
-                            type="tel"
-                            maxLength={10}
-                            icon={<Smartphone size={15} />}
-                            onChange={(value) => handlePhoneChange('contactPhone', value)}
-                        />
-                        
-                        <FormField
-                            id="businessEmail"
-                            label="Business Email"
-                            value={sameAsOwner ? (form.email ?? '') : (form.businessEmail ?? '')}
-                            placeholder="e.g. contact@company.com"
-                            error={errors.businessEmail}
-                            required
-                            disabled={sameAsOwner}
-                            type="email"
-                            icon={<Mail size={15} />}
-                            onChange={(value) => updateField('businessEmail', value)}
-                        />
+                                <FormField
+                                    id="contactPhone"
+                                    label="Contact Phone"
+                                    value={form.contactPhone ?? ''}
+                                    placeholder="e.g. 9876543210"
+                                    error={errors.contactPhone}
+                                    required
+                                    type="tel"
+                                    maxLength={10}
+                                    icon={<Smartphone size={15} />}
+                                    onChange={(value) => handlePhoneChange('contactPhone', value)}
+                                />
+
+                                <FormField
+                                    id="businessEmail"
+                                    label="Business Email"
+                                    value={form.businessEmail ?? ''}
+                                    placeholder="e.g. contact@company.com"
+                                    error={errors.businessEmail}
+                                    required
+                                    type="email"
+                                    icon={<Mail size={15} />}
+                                    onChange={(value) => updateField('businessEmail', value)}
+                                />
+                            </>
+                        )}
 
                         <FormField
                             id="businessPhone"

@@ -22,6 +22,7 @@ import {
     Trash2,
     UploadCloud,
     User,
+    UserPlus,
     Wrench,
     X,
 } from 'lucide-react'
@@ -34,9 +35,9 @@ import {
     transferJobService,
     updateJobService,
 } from '../services/work.service'
-import { getTechniciansService } from '../services/technician.service'
+import { getSuperAdminTechniciansService,getTechniciansService } from '../services/technician.service'
 import { useAuth } from '../context/AuthContext'
-import type { JobIncentiveItem, JobResponse, Technician, UpdateJobPayload } from '../types/work.types'
+import type { JobIncentiveItem, JobResponse, Technician } from '../types/work.types'
 import {
     computeIncentiveLine,
     getStoredJobIncentives,
@@ -81,12 +82,6 @@ function normalizeWorkStatus(status: string | null | undefined): string {
     return 'pending'
 }
 
-function toApiWorkStatus(uiStatus: string | null | undefined): string {
-    const s = normalizeWorkStatus(uiStatus)
-    if (s === 'open') return 'assigned'
-    return s
-}
-
 function priorityBadgeClass(priority: string): string {
     switch (priority.toLowerCase()) {
         case 'urgent':
@@ -98,6 +93,19 @@ function priorityBadgeClass(priority: string): string {
     }
 }
 
+function statusBadgeClass(normalizedStatus: string): string {
+    if (normalizedStatus === 'completed') {
+        return 'bg-success-light text-success ring-1 ring-success/20'
+    }
+    if (normalizedStatus === 'open') {
+        return 'bg-blue-50 text-blue-700 ring-1 ring-blue-200'
+    }
+    if (normalizedStatus === 'cancelled') {
+        return 'bg-neutral-light text-muted ring-1 ring-border'
+    }
+    return 'bg-warning-light text-warning-dark ring-1 ring-warning/30'
+}
+
 function formatShortJobCode(code: string | null | undefined, fallbackId: string | number): string {
     const raw = (code || `JOB-${fallbackId}`).trim()
     const stripped = raw.replace(/^JOB-/i, '')
@@ -107,12 +115,22 @@ function formatShortJobCode(code: string | null | undefined, fallbackId: string 
     return raw
 }
 
+function createEmptyIncentiveRow(defaultDescription = ''): JobIncentiveItem {
+    return computeIncentiveLine(
+        `inc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        defaultDescription,
+        '1',
+        0,
+        0,
+    )
+}
+
 export default function WorkList() {
-    const { user, isAdmin, isSuperAdmin } = useAuth()
+    const { user, isOwner, isAdmin, isSuperAdmin } = useAuth()
     const roleName = (user?.role_name || user?.role || '').toLowerCase()
 
     const canTransfer =
-        (isAdmin || roleName === 'admin') &&
+        (isOwner || isAdmin || roleName === 'owner' || roleName === 'admin') &&
         !isSuperAdmin &&
         roleName !== 'super_admin' &&
         roleName !== 'superadmin'
@@ -148,57 +166,28 @@ export default function WorkList() {
     // View Details Modal state
     const [selectedJob, setSelectedJob] = useState<JobResponse | null>(null)
 
-    // Edit Modal state (PUT /api/v1/jobs/{job_id} + Owner Incentive Configuration)
-    const [editJob, setEditJob] = useState<JobResponse | null>(null)
-    const [editForm, setEditForm] = useState<UpdateJobPayload>({})
-    const [editIncentives, setEditIncentives] = useState<JobIncentiveItem[]>([])
-    const [isUpdating, setIsUpdating] = useState(false)
-    const [updateError, setUpdateError] = useState('')
+    // Assign Technician Modal state (Owner assigns available technician to Pending/Open jobs)
+    const [assignJob, setAssignJob] = useState<JobResponse | null>(null)
+    const [technicians, setTechnicians] = useState<Technician[]>([])
+    const [isLoadingTechnicians, setIsLoadingTechnicians] = useState(false)
+    const [selectedTechId, setSelectedTechId] = useState('')
+    const [isAssigning, setIsAssigning] = useState(false)
+    const [assignError, setAssignError] = useState('')
 
-    // Delete Modal state (DELETE /api/v1/jobs/{job_id})
+    // Owner Incentive Edit Modal state
+    const [editJob, setEditJob] = useState<JobResponse | null>(null)
+    const [editIncentives, setEditIncentives] = useState<JobIncentiveItem[]>([])
+
+    // Delete Modal state
     const [deleteJob, setDeleteJob] = useState<JobResponse | null>(null)
     const [isDeleting, setIsDeleting] = useState(false)
     const [deleteError, setDeleteError] = useState('')
 
-    // Transfer Modal state (POST /api/v1/jobs/{job_id}/transfer)
+    // Transfer Modal state
     const [transferJob, setTransferJob] = useState<JobResponse | null>(null)
     const [transferReason, setTransferReason] = useState('')
     const [isTransferring, setIsTransferring] = useState(false)
     const [transferError, setTransferError] = useState('')
-
-    // Technicians for assignment/editing
-    const [technicians, setTechnicians] = useState<Technician[]>([])
-
-    useEffect(() => {
-        let isMounted = true
-        const fetchTechs = async () => {
-            try {
-                const response = await getTechniciansService()
-                if (!isMounted) return
-                const raw = response as unknown as {
-                    technicians?: Technician[]
-                    items?: Technician[]
-                    data?: {
-                        technicians?: Technician[]
-                        items?: Technician[]
-                    }
-                }
-                const list =
-                    raw?.technicians ??
-                    raw?.items ??
-                    raw?.data?.technicians ??
-                    raw?.data?.items ??
-                    (Array.isArray(response) ? response : [])
-                setTechnicians(list)
-            } catch (err) {
-                console.warn('Could not load technicians:', err)
-            }
-        }
-        void fetchTechs()
-        return () => {
-            isMounted = false
-        }
-    }, [])
 
     const loadJobs = useCallback(async () => {
         setIsLoading(true)
@@ -258,35 +247,143 @@ export default function WorkList() {
         })
     }, [jobs, statusFilter])
 
-    // --- Work Order Edit & Per-Order Incentive Handlers ---
-    const handleOpenEdit = (job: JobResponse) => {
-        setEditJob(job)
-        setUpdateError('')
+   // --- Owner Assign Technician Handlers (Owner Team first, fallback to Skornet In-House if none available) ---
+    const handleOpenAssignTechnician = async (job: JobResponse) => {
+        const normalized = normalizeWorkStatus(job.status)
+        if (normalized === 'completed' || normalized === 'cancelled') return
 
+        setAssignJob(job)
+        setSelectedTechId(job.technician_id ? String(job.technician_id) : '')
+        setAssignError('')
+        setIsLoadingTechnicians(true)
+
+        try {
+            const extractList = (res: unknown): Technician[] => {
+                const raw = res as {
+                    technicians?: Technician[]
+                    items?: Technician[]
+                    data?: {
+                        technicians?: Technician[]
+                        items?: Technician[]
+                    }
+                }
+                return (
+                    raw?.technicians ??
+                    raw?.items ??
+                    raw?.data?.technicians ??
+                    raw?.data?.items ??
+                    (Array.isArray(res) ? res : [])
+                )
+            }
+
+            const ownerRes = await getTechniciansService()
+            const ownerList = extractList(ownerRes).map((t) => ({
+                ...t,
+                _pool: (t as Technician & { owner_id?: unknown }).owner_id
+                    ? 'Owner Team'
+                    : 'Owner Team',
+            }))
+
+            const hasAvailableOwnerTech = ownerList.some(
+                (t) => t.is_available !== false && t.is_active !== false,
+            )
+
+            let combinedList: Array<Technician & { _poolLabel?: string }> = ownerList.map((t) => ({
+                ...t,
+                _poolLabel: 'Owner Team',
+            }))
+
+            // If no owner technician is available, load Skornet in-house technicians
+            if (!hasAvailableOwnerTech) {
+                try {
+                    const skornetRes = await getSuperAdminTechniciansService()
+                    const skornetList = extractList(skornetRes).map((t) => ({
+                        ...t,
+                        _poolLabel: 'Skornet In-House',
+                    }))
+
+                    const seenIds = new Set(combinedList.map((t) => String(t.id)))
+                    skornetList.forEach((st) => {
+                        if (!seenIds.has(String(st.id))) {
+                            seenIds.add(String(st.id))
+                            combinedList.push(st)
+                        }
+                    })
+                } catch {
+                    // If super-admin endpoint is restricted for current role, keep ownerList as-is
+                }
+            }
+
+            setTechnicians(combinedList)
+        } catch (err: unknown) {
+            setAssignError(
+                err instanceof Error ? err.message : 'Unable to load available technicians.',
+            )
+        } finally {
+            setIsLoadingTechnicians(false)
+        }
+    }
+
+    const handleConfirmAssignTechnician = async (e: FormEvent) => {
+        e.preventDefault()
+        if (!assignJob) return
+
+        if (!selectedTechId) {
+            setAssignError('Please select a technician to assign.')
+            return
+        }
+
+        setIsAssigning(true)
+        setAssignError('')
+
+        try {
+            const chosenTech = technicians.find((t) => String(t.id) === String(selectedTechId))
+            const parsedId = Number(selectedTechId) || selectedTechId
+
+            await updateJobService(assignJob.id, {
+                technician_id: parsedId,
+            })
+
+            setJobs((prev) =>
+                prev.map((j) =>
+                    String(j.id) === String(assignJob.id)
+                        ? {
+                              ...j,
+                              technician_id: parsedId,
+                              technician_name: chosenTech?.full_name || j.technician_name,
+                          }
+                        : j,
+                ),
+            )
+
+            const shortCode = formatShortJobCode(assignJob.job_number, assignJob.id)
+            setNotice(
+                `${chosenTech?.full_name || 'Technician'} assigned to ${shortCode}!`,
+            )
+            setAssignJob(null)
+            void loadJobs()
+        } catch (err: unknown) {
+            setAssignError(
+                err instanceof Error ? err.message : 'Failed to assign technician.',
+            )
+        } finally {
+            setIsAssigning(false)
+        }
+    }
+
+    // --- Owner Incentive Edit Handlers ---
+    const handleOpenEdit = (job: JobResponse) => {
+        if (normalizeWorkStatus(job.status) !== 'completed') return
+        setEditJob(job)
         const savedForJob =
             Array.isArray(job.incentives) && job.incentives.length > 0
                 ? job.incentives
                 : getStoredJobIncentives(job.id)
-        setEditIncentives(savedForJob)
-
-        setEditForm({
-            customer_name: job.customer_name || '',
-            customer_phone: job.customer_phone || job.customer_mobile || '',
-            customer_alternate_phone: job.customer_alternate_phone || '',
-            customer_email: job.customer_email || '',
-            customer_address: job.customer_address || job.site_address || '',
-            customer_city: job.customer_city || '',
-            customer_state: job.customer_state || '',
-            customer_postal_code: job.customer_postal_code || '',
-            service_type: job.service_type || job.type_of_work || 'AC Repair',
-            problem_description: job.problem_description || job.remarks || '',
-            priority: job.priority || job.work_priority || 'normal',
-            scheduled_date: job.scheduled_date || '',
-            scheduled_time: job.scheduled_time || '10:30:00',
-            estimated_amount: typeof job.estimated_amount === 'number' ? job.estimated_amount : 0,
-            status: normalizeWorkStatus(job.status),
-            technician_id: job.technician_id ?? null,
-        })
+        setEditIncentives(
+            savedForJob.length > 0
+                ? savedForJob
+                : [createEmptyIncentiveRow(job.service_type || job.type_of_work || '')],
+        )
     }
 
     const handleUpdateEditIncentiveRow = (
@@ -301,16 +398,16 @@ export default function WorkList() {
                 const nextQty = field === 'qty_meter' ? rawValue : row.qty_meter
                 const nextPrice =
                     field === 'per_qty_price' ? Math.max(0, Number(rawValue) || 0) : row.per_qty_price
-                const nextUnitInc =
+                const nextIncentive =
                     field === 'unit_incentive'
                         ? Math.max(0, Number(rawValue) || 0)
                         : row.unit_incentive
-                return computeIncentiveLine(row.id, nextDesc, nextQty, nextPrice, nextUnitInc)
+                return computeIncentiveLine(row.id, nextDesc, nextQty, nextPrice, nextIncentive)
             }),
         )
     }
 
-    const handleSaveEdit = async (e: FormEvent) => {
+    const handleSaveEdit = (e: FormEvent) => {
         e.preventDefault()
         if (!editJob) return
 
@@ -324,55 +421,32 @@ export default function WorkList() {
             .map((r) =>
                 computeIncentiveLine(
                     r.id,
-                    r.description.trim() || editForm.service_type?.trim() || 'Service',
+                    r.description.trim() || editJob.service_type || 'Service',
                     r.qty_meter.trim() || '1',
                     r.per_qty_price,
                     r.unit_incentive,
                 ),
             )
 
-        setIsUpdating(true)
-        setUpdateError('')
+        saveStoredJobIncentives(editJob.id, cleanedIncentives)
+        const updatedTotalAmount = cleanedIncentives.reduce((sum, item) => sum + item.amount, 0)
 
-        try {
-            await updateJobService(editJob.id, {
-                customer_name: editForm.customer_name?.trim(),
-                customer_phone: (editForm.customer_phone || '').replace(/\D/g, ''),
-                customer_alternate_phone:
-                    editForm.customer_alternate_phone?.replace(/\D/g, '') || undefined,
-                customer_email: editForm.customer_email?.trim() || undefined,
-                customer_address: editForm.customer_address?.trim(),
-                customer_city: editForm.customer_city?.trim(),
-                customer_state: editForm.customer_state?.trim(),
-                customer_postal_code: editForm.customer_postal_code?.trim(),
-                service_type: editForm.service_type?.trim(),
-                problem_description: editForm.problem_description?.trim(),
-                priority: editForm.priority,
-                scheduled_date: editForm.scheduled_date,
-                scheduled_time: editForm.scheduled_time?.trim()
-                    ? editForm.scheduled_time.trim().length === 5
-                        ? `${editForm.scheduled_time.trim()}:00`
-                        : editForm.scheduled_time.trim()
-                    : '10:30:00',
-                estimated_amount: Number(editForm.estimated_amount) || 0,
-                status: toApiWorkStatus(editForm.status),
-                technician_id: editForm.technician_id
-                    ? Number(editForm.technician_id) || editForm.technician_id
-                    : null,
-            })
+        setJobs((prev) =>
+            prev.map((j) =>
+                String(j.id) === String(editJob.id)
+                    ? {
+                          ...j,
+                          incentives: cleanedIncentives,
+                          estimated_amount:
+                              cleanedIncentives.length > 0 ? updatedTotalAmount : j.estimated_amount,
+                      }
+                    : j,
+            ),
+        )
 
-            // Save Owner's configured incentive items for this work order
-            // (Remains hidden while Pending/Open, and displays automatically once status is Completed)
-            saveStoredJobIncentives(editJob.id, cleanedIncentives)
-
-            setNotice(`Work order ${editJob.job_number || editJob.id} updated successfully!`)
-            setEditJob(null)
-            await loadJobs()
-        } catch (err: unknown) {
-            setUpdateError(err instanceof Error ? err.message : 'Failed to update work order.')
-        } finally {
-            setIsUpdating(false)
-        }
+        const targetCode = formatShortJobCode(editJob.job_number, editJob.id)
+        setNotice(`Incentive details saved for ${targetCode}!`)
+        setEditJob(null)
     }
 
     const handleOpenDelete = (job: JobResponse) => {
@@ -545,10 +619,14 @@ export default function WorkList() {
                         >
                             {row.problem_description || row.remarks || 'No detailed issue noted'}
                         </p>
-                        {row.technician_name && (
+                        {row.technician_name ? (
                             <div className="mt-1 flex items-center gap-1 text-[10px] text-primary font-semibold">
                                 <User size={10} className="shrink-0" />
                                 <span className="truncate">{row.technician_name}</span>
+                            </div>
+                        ) : (
+                            <div className="mt-1 text-[10px] font-medium text-amber-600">
+                                Unassigned
                             </div>
                         )}
                     </div>
@@ -615,7 +693,20 @@ export default function WorkList() {
                 enableFiltering: true,
                 filterType: 'text',
                 cell: ({ row }) => {
-                    const amount = Number(row.estimated_amount ?? 0)
+                    const isCompleted = normalizeWorkStatus(row.status) === 'completed'
+                    const completedIncentives = isCompleted
+                        ? resolveCompletedJobIncentives(row)
+                        : []
+                    const finalIncentiveTotal = completedIncentives.reduce(
+                        (sum, item) => sum + item.amount,
+                        0,
+                    )
+                    const estimatedAmount = Number(row.estimated_amount ?? 0)
+                    const displayAmount =
+                        isCompleted && completedIncentives.length > 0
+                            ? finalIncentiveTotal
+                            : estimatedAmount
+
                     return (
                         <div className="text-xs">
                             <div className="flex items-center gap-1.5 text-text font-medium text-[11px]">
@@ -628,9 +719,9 @@ export default function WorkList() {
                                 )}
                             </div>
                             <div className="mt-1 text-xs">
-                                {amount > 0 ? (
+                                {displayAmount > 0 ? (
                                     <span className="font-bold text-success">
-                                        ₹{amount.toLocaleString('en-IN')}
+                                        ₹{displayAmount.toLocaleString('en-IN')}
                                     </span>
                                 ) : (
                                     <span className="font-medium text-muted">Unquoted</span>
@@ -677,29 +768,18 @@ export default function WorkList() {
                 ],
                 cell: ({ row }) => {
                     const s = normalizeWorkStatus(row.status)
-                    const isComplete = s.includes('complete') || s === 'closed' || s === 'resolved'
-                    const isOpen = s === 'open' || s === 'assigned'
-                    const isCancelled = s.includes('cancel') || s === 'rejected'
-
-                    const badgeStyle = isComplete
-                        ? 'bg-success-light text-success ring-1 ring-success/20'
-                        : isOpen
-                          ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-200'
-                          : isCancelled
-                            ? 'bg-neutral-light text-muted ring-1 ring-border'
-                            : 'bg-warning-light text-warning-dark ring-1 ring-warning/30'
-
-                    const dotColor = isComplete
-                        ? 'bg-success'
-                        : isOpen
-                          ? 'bg-blue-500'
-                          : isCancelled
-                            ? 'bg-muted'
-                            : 'bg-warning'
+                    const dotColor =
+                        s === 'completed'
+                            ? 'bg-success'
+                            : s === 'open'
+                              ? 'bg-blue-500'
+                              : s === 'cancelled'
+                                ? 'bg-muted'
+                                : 'bg-warning'
 
                     return (
                         <span
-                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${badgeStyle}`}
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass(s)}`}
                         >
                             <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />
                             {formatLabel(s)}
@@ -743,12 +823,12 @@ export default function WorkList() {
 
                                     const rect = e.currentTarget.getBoundingClientRect()
                                     const spaceBelow = window.innerHeight - rect.bottom
-                                    const openUpward = spaceBelow < 200
+                                    const openUpward = spaceBelow < 220
 
                                     setMenuAnchor({
                                         job: row,
                                         top: openUpward ? rect.top - 6 : rect.bottom + 6,
-                                        left: Math.max(16, rect.right - 192),
+                                        left: Math.max(16, rect.right - 204),
                                         openUpward,
                                     })
                                 }}
@@ -879,9 +959,17 @@ export default function WorkList() {
                 </div>
             )}
 
-            {/* KPI Metric Cards */}
+            {/* Clickable KPI Metric Cards */}
             <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
-                <div className="rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-primary/30 transition-all">
+                <button
+                    type="button"
+                    onClick={() => setStatusFilter('all')}
+                    className={`rounded-2xl border bg-surface p-4 text-left shadow-card transition-all cursor-pointer ${
+                        statusFilter === 'all'
+                            ? 'border-primary ring-2 ring-primary/15'
+                            : 'border-border hover:border-primary/30'
+                    }`}
+                >
                     <div className="flex items-center justify-between">
                         <div>
                             <p className="text-xs font-semibold text-muted">Total Registered Orders</p>
@@ -893,9 +981,17 @@ export default function WorkList() {
                             <Briefcase size={22} />
                         </div>
                     </div>
-                </div>
+                </button>
 
-                <div className="rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-warning/30 transition-all">
+                <button
+                    type="button"
+                    onClick={() => setStatusFilter('pending')}
+                    className={`rounded-2xl border bg-surface p-4 text-left shadow-card transition-all cursor-pointer ${
+                        statusFilter === 'pending'
+                            ? 'border-warning ring-2 ring-warning/20'
+                            : 'border-border hover:border-warning/30'
+                    }`}
+                >
                     <div className="flex items-center justify-between">
                         <div>
                             <p className="text-xs font-semibold text-warning-dark">Pending</p>
@@ -907,9 +1003,17 @@ export default function WorkList() {
                             <Clock size={22} />
                         </div>
                     </div>
-                </div>
+                </button>
 
-                <div className="rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-blue-500/30 transition-all">
+                <button
+                    type="button"
+                    onClick={() => setStatusFilter('open')}
+                    className={`rounded-2xl border bg-surface p-4 text-left shadow-card transition-all cursor-pointer ${
+                        statusFilter === 'open'
+                            ? 'border-blue-500 ring-2 ring-blue-500/20'
+                            : 'border-border hover:border-blue-500/30'
+                    }`}
+                >
                     <div className="flex items-center justify-between">
                         <div>
                             <p className="text-xs font-semibold text-blue-600">Open</p>
@@ -921,9 +1025,17 @@ export default function WorkList() {
                             <Wrench size={22} />
                         </div>
                     </div>
-                </div>
+                </button>
 
-                <div className="rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-success/30 transition-all">
+                <button
+                    type="button"
+                    onClick={() => setStatusFilter('completed')}
+                    className={`rounded-2xl border bg-surface p-4 text-left shadow-card transition-all cursor-pointer ${
+                        statusFilter === 'completed'
+                            ? 'border-success ring-2 ring-success/20'
+                            : 'border-border hover:border-success/30'
+                    }`}
+                >
                     <div className="flex items-center justify-between">
                         <div>
                             <p className="text-xs font-semibold text-success">Completed</p>
@@ -935,7 +1047,7 @@ export default function WorkList() {
                             <CheckCircle2 size={22} />
                         </div>
                     </div>
-                </div>
+                </button>
             </section>
 
             {/* MuiReactTable */}
@@ -999,704 +1111,633 @@ export default function WorkList() {
             )}
 
             {/* Floating Action Menu */}
-            {menuAnchor && (
-                <>
-                    <div
-                        className="fixed inset-0 z-40"
-                        onClick={() => setMenuAnchor(null)}
-                    />
-                    <div
-                        className="fixed z-50 w-48 overflow-hidden rounded-2xl border border-border bg-surface p-1 shadow-xl animate-in fade-in zoom-in-95"
-                        style={{
-                            top: menuAnchor.openUpward ? undefined : `${menuAnchor.top}px`,
-                            bottom: menuAnchor.openUpward ? `${window.innerHeight - menuAnchor.top}px` : undefined,
-                            left: `${menuAnchor.left}px`,
-                        }}
-                    >
-                        <button
-                            type="button"
-                            onClick={() => {
-                                const target = menuAnchor.job
-                                setMenuAnchor(null)
-                                setSelectedJob(target)
-                            }}
-                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-text transition hover:bg-neutral-light cursor-pointer"
-                        >
-                            <Eye size={14} className="text-muted" />
-                            <span>View Details</span>
-                        </button>
+            {menuAnchor && (() => {
+                const menuStatus = normalizeWorkStatus(menuAnchor.job.status)
+                const isMenuCompleted = menuStatus === 'completed'
+                const canAssignThisJob =
+                    menuStatus !== 'completed' && menuStatus !== 'cancelled'
+                const canTransferThisJob =
+                    canTransfer && menuStatus !== 'completed' && menuStatus !== 'cancelled'
 
-                        <button
-                            type="button"
-                            onClick={() => {
-                                const target = menuAnchor.job
-                                setMenuAnchor(null)
-                                handleOpenEdit(target)
+                return (
+                    <>
+                        <div
+                            className="fixed inset-0 z-40"
+                            onClick={() => setMenuAnchor(null)}
+                        />
+                        <div
+                            className="fixed z-50 w-52 overflow-hidden rounded-2xl border border-border bg-surface p-1 shadow-xl animate-in fade-in zoom-in-95"
+                            style={{
+                                top: menuAnchor.openUpward ? undefined : `${menuAnchor.top}px`,
+                                bottom: menuAnchor.openUpward
+                                    ? `${window.innerHeight - menuAnchor.top}px`
+                                    : undefined,
+                                left: `${menuAnchor.left}px`,
                             }}
-                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-text transition hover:bg-neutral-light cursor-pointer"
                         >
-                            <Edit2 size={14} className="text-muted" />
-                            <span>Edit Work Order</span>
-                        </button>
-
-                        {canTransfer && (
                             <button
                                 type="button"
                                 onClick={() => {
                                     const target = menuAnchor.job
                                     setMenuAnchor(null)
-                                    handleOpenTransfer(target)
+                                    setSelectedJob(target)
                                 }}
-                                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-blue-600 transition hover:bg-blue-50 cursor-pointer"
+                                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-text transition hover:bg-neutral-light cursor-pointer"
                             >
-                                <ArrowRightLeft size={14} className="text-blue-500" />
-                                <span>Transfer Job</span>
+                                <Eye size={14} className="text-muted" />
+                                <span>View Details</span>
                             </button>
-                        )}
 
-                        <div className="my-1 border-t border-border" />
+                            {canAssignThisJob && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const target = menuAnchor.job
+                                        setMenuAnchor(null)
+                                        void handleOpenAssignTechnician(target)
+                                    }}
+                                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-primary transition hover:bg-primary-light/50 cursor-pointer"
+                                >
+                                    <UserPlus size={14} />
+                                    <span>
+                                        {menuAnchor.job.technician_name
+                                            ? 'Reassign Technician'
+                                            : 'Assign Technician'}
+                                    </span>
+                                </button>
+                            )}
 
-                        <button
-                            type="button"
-                            onClick={() => {
-                                const target = menuAnchor.job
-                                setMenuAnchor(null)
-                                handleOpenDelete(target)
-                            }}
-                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-danger transition hover:bg-danger-light cursor-pointer"
-                        >
-                            <Trash2 size={14} />
-                            <span>Delete Work Order</span>
-                        </button>
+                            {isMenuCompleted && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const target = menuAnchor.job
+                                        setMenuAnchor(null)
+                                        handleOpenEdit(target)
+                                    }}
+                                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-text transition hover:bg-neutral-light cursor-pointer"
+                                >
+                                    <Edit2 size={14} className="text-muted" />
+                                    <span>Edit Incentives</span>
+                                </button>
+                            )}
+
+                            {canTransferThisJob && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const target = menuAnchor.job
+                                        setMenuAnchor(null)
+                                        handleOpenTransfer(target)
+                                    }}
+                                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-blue-600 transition hover:bg-blue-50 cursor-pointer"
+                                >
+                                    <ArrowRightLeft size={14} className="text-blue-500" />
+                                    <span>Transfer Job</span>
+                                </button>
+                            )}
+
+                            <div className="my-1 border-t border-border" />
+
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    const target = menuAnchor.job
+                                    setMenuAnchor(null)
+                                    handleOpenDelete(target)
+                                }}
+                                className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-danger transition hover:bg-danger-light cursor-pointer"
+                            >
+                                <Trash2 size={14} />
+                                <span>Delete Work Order</span>
+                            </button>
+                        </div>
+                    </>
+                )
+            })()}
+
+            {/* Clean, No-Scroll View Job Details Modal */}
+            {selectedJob && (() => {
+                const normalizedStatus = normalizeWorkStatus(selectedJob.status)
+                const isCompleted = normalizedStatus === 'completed'
+                const canAssignSelected =
+                    normalizedStatus !== 'completed' && normalizedStatus !== 'cancelled'
+                const canTransferSelected =
+                    canTransfer && normalizedStatus !== 'completed' && normalizedStatus !== 'cancelled'
+                const jobIncentives = isCompleted ? resolveCompletedJobIncentives(selectedJob) : []
+                const totalIncentive = jobIncentives.reduce((sum, r) => sum + r.unit_incentive, 0)
+                const totalAmount = jobIncentives.reduce((sum, r) => sum + r.amount, 0)
+                const applianceInfo =
+                    selectedJob.ac_brand_model ||
+                    [selectedJob.ac_name, selectedJob.ac_model].filter(Boolean).join(' ')
+                const fullAddress = [
+                    selectedJob.customer_address || selectedJob.site_address,
+                    selectedJob.customer_city,
+                    selectedJob.customer_state,
+                    selectedJob.customer_postal_code,
+                ]
+                    .filter(Boolean)
+                    .join(', ')
+
+                return (
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="job-details-title"
+                        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs animate-in fade-in duration-200"
+                    >
+                        <div className="w-full max-w-2xl overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
+                            {/* Modal Header */}
+                            <div className="flex items-center justify-between border-b border-border bg-neutral-light/30 px-5 py-3.5">
+                                <div className="flex items-center gap-2.5">
+                                    <div>
+                                        <h3 id="job-details-title" className="text-sm font-bold text-text">
+                                            Work Order Details
+                                        </h3>
+                                        <p className="font-mono text-[11px] font-bold text-primary">
+                                            {formatShortJobCode(selectedJob.job_number, selectedJob.id)}
+                                            {selectedJob.customer_code ? ` • Ref: ${selectedJob.customer_code}` : ''}
+                                        </p>
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <span
+                                        className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass(normalizedStatus)}`}
+                                    >
+                                        {formatLabel(normalizedStatus)}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() => setSelectedJob(null)}
+                                        className="rounded-lg p-1 text-muted hover:bg-neutral-light hover:text-text transition cursor-pointer"
+                                    >
+                                        <X size={18} />
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* Clean Aligned Service & Customer Info */}
+                            <div className="space-y-3.5 p-5 text-xs">
+                                {isCompleted && !selectedJob.technician_name && (
+                                    <div className="flex items-center gap-2 rounded-xl border border-warning/40 bg-warning-light/60 px-3.5 py-2 text-[11px] font-semibold text-warning-dark">
+                                        <AlertTriangle size={14} className="shrink-0" />
+                                        <span>
+                                            No technician linked to this completed work order. Verify technician assignment before settling incentives.
+                                        </span>
+                                    </div>
+                                )}
+
+                                <div className="rounded-xl border border-border/80 bg-neutral-light/20 p-4">
+                                    <div className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3">
+                                        <div>
+                                            <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                                                Customer
+                                            </p>
+                                            <p className="mt-0.5 font-bold text-text">
+                                                {selectedJob.customer_name || '—'}
+                                            </p>
+                                            {(selectedJob.customer_phone || selectedJob.customer_mobile) && (
+                                                <p className="text-[11px] text-muted tabular-nums">
+                                                    +91 {selectedJob.customer_phone || selectedJob.customer_mobile}
+                                                </p>
+                                            )}
+                                        </div>
+
+                                        <div>
+                                            <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                                                Service Type
+                                            </p>
+                                            <p className="mt-0.5 font-bold text-text">
+                                                {selectedJob.service_type || selectedJob.type_of_work || 'AC Installation'}
+                                            </p>
+                                            {applianceInfo && (
+                                                <p className="text-[11px] text-muted truncate">
+                                                    {applianceInfo}
+                                                </p>
+                                            )}
+                                        </div>
+
+                                        <div>
+                                            <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                                                Assigned Technician
+                                            </p>
+                                            <p className="mt-0.5 font-bold text-text">
+                                                {selectedJob.technician_name || 'Unassigned'}
+                                            </p>
+                                        </div>
+
+                                        <div>
+                                            <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                                                Scheduled Date & Time
+                                            </p>
+                                            <p className="mt-0.5 font-semibold text-text">
+                                                {formatDate(selectedJob.scheduled_date)}
+                                                {selectedJob.scheduled_time
+                                                    ? ` · ${selectedJob.scheduled_time.slice(0, 5)}`
+                                                    : ''}
+                                            </p>
+                                        </div>
+
+                                        <div>
+                                            <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                                                {isCompleted && jobIncentives.length > 0
+                                                    ? 'Final Amount'
+                                                    : 'Estimated Amount'}
+                                            </p>
+                                            <p className="mt-0.5 font-bold text-success tabular-nums">
+                                                {(() => {
+                                                    const shownAmount =
+                                                        isCompleted && jobIncentives.length > 0
+                                                            ? totalAmount
+                                                            : Number(selectedJob.estimated_amount ?? 0)
+                                                    return shownAmount > 0
+                                                        ? `₹${shownAmount.toLocaleString('en-IN')}`
+                                                        : 'Unquoted'
+                                                })()}
+                                            </p>
+                                        </div>
+
+                                        <div>
+                                            <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                                                Priority
+                                            </p>
+                                            <div className="mt-0.5">
+                                                <span
+                                                    className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${priorityBadgeClass(
+                                                        selectedJob.priority || selectedJob.work_priority || 'normal',
+                                                    )}`}
+                                                >
+                                                    {formatLabel(selectedJob.priority || selectedJob.work_priority)}
+                                                </span>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {(fullAddress || selectedJob.problem_description || selectedJob.remarks) && (
+                                        <div className="mt-3 grid grid-cols-1 gap-2 border-t border-border/60 pt-2.5 sm:grid-cols-2">
+                                            {fullAddress && (
+                                                <div>
+                                                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                                                        Location
+                                                    </p>
+                                                    <p className="mt-0.5 text-[11px] text-text">{fullAddress}</p>
+                                                </div>
+                                            )}
+                                            {(selectedJob.problem_description || selectedJob.remarks) && (
+                                                <div>
+                                                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
+                                                        Issue / Description
+                                                    </p>
+                                                    <p className="mt-0.5 text-[11px] text-text">
+                                                        {selectedJob.problem_description || selectedJob.remarks}
+                                                    </p>
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Incentive Details — Visible ONLY when Work Status is Completed */}
+                                {isCompleted && (
+                                    <div className="rounded-xl border border-primary/25 bg-primary-light/10 p-3.5 space-y-2.5">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div>
+                                                <p className="text-[10px] font-bold uppercase tracking-wider text-primary">
+                                                    Incentive Details
+                                                </p>
+                                                <p className="text-[10px] text-muted">
+                                                    Amount = (Qty/Meter × Unit Price) + Incentive
+                                                </p>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const target = selectedJob
+                                                    setSelectedJob(null)
+                                                    handleOpenEdit(target)
+                                                }}
+                                                className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white hover:bg-primary-hover transition cursor-pointer"
+                                            >
+                                                {jobIncentives.length === 0 ? (
+                                                    <>
+                                                        <Plus size={12} />
+                                                        <span>Add Incentives</span>
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <Edit2 size={11} />
+                                                        <span>Edit Incentives</span>
+                                                    </>
+                                                )}
+                                            </button>
+                                        </div>
+
+                                        {jobIncentives.length === 0 ? (
+                                            <div className="rounded-xl border border-border bg-surface px-4 py-3 text-center">
+                                                <p className="text-xs font-semibold text-text">
+                                                    No incentive details added yet
+                                                </p>
+                                                <p className="mt-0.5 text-[11px] text-muted">
+                                                    Click &ldquo;Add Incentives&rdquo; above to enter service incentive details.
+                                                </p>
+                                            </div>
+                                        ) : (
+                                            <div className="max-h-48 overflow-y-auto rounded-xl border border-border bg-surface">
+                                                <table className="w-full border-collapse text-left text-xs">
+                                                    <thead className="sticky top-0 bg-neutral-light">
+                                                        <tr className="border-b border-border text-[10px] font-bold uppercase tracking-wider text-muted">
+                                                            <th className="px-3 py-2">Description</th>
+                                                            <th className="px-2.5 py-2 text-center">Qty/Meter</th>
+                                                            <th className="px-2.5 py-2 text-right">Unit Price</th>
+                                                            <th className="px-2.5 py-2 text-right">Incentive</th>
+                                                            <th className="px-3 py-2 text-right">Amount</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody className="divide-y divide-border/70">
+                                                        {jobIncentives.map((row) => (
+                                                            <tr key={row.id}>
+                                                                <td className="px-3 py-2 font-semibold text-text">
+                                                                    {row.description}
+                                                                </td>
+                                                                <td className="px-2.5 py-2 text-center text-muted">
+                                                                    {row.qty_meter}
+                                                                </td>
+                                                                <td className="px-2.5 py-2 text-right text-text tabular-nums">
+                                                                    ₹{row.per_qty_price.toLocaleString('en-IN')}
+                                                                </td>
+                                                                <td className="px-2.5 py-2 text-right font-semibold text-primary tabular-nums">
+                                                                    ₹{row.unit_incentive.toLocaleString('en-IN')}
+                                                                </td>
+                                                                <td className="px-3 py-2 text-right font-bold text-text tabular-nums">
+                                                                    ₹{row.amount.toLocaleString('en-IN')}
+                                                                </td>
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                    <tfoot>
+                                                        <tr className="border-t border-border bg-neutral-light/50 font-bold">
+                                                            <td
+                                                                colSpan={3}
+                                                                className="px-3 py-2 text-right text-muted"
+                                                            >
+                                                                Total
+                                                            </td>
+                                                            <td className="px-2.5 py-2 text-right text-primary tabular-nums">
+                                                                ₹{totalIncentive.toLocaleString('en-IN')}
+                                                            </td>
+                                                            <td className="px-3 py-2 text-right text-success tabular-nums">
+                                                                ₹{totalAmount.toLocaleString('en-IN')}
+                                                            </td>
+                                                        </tr>
+                                                    </tfoot>
+                                                </table>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Modal Footer */}
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-neutral-light/30 px-5 py-3">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    {canAssignSelected && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const target = selectedJob
+                                                setSelectedJob(null)
+                                                void handleOpenAssignTechnician(target)
+                                            }}
+                                            className="inline-flex items-center gap-1.5 rounded-xl border border-primary/30 bg-primary-light/40 px-3.5 py-1.5 text-xs font-bold text-primary hover:bg-primary-light transition cursor-pointer"
+                                        >
+                                            <UserPlus size={13} />
+                                            <span>
+                                                {selectedJob.technician_name
+                                                    ? 'Reassign Technician'
+                                                    : 'Assign Technician'}
+                                            </span>
+                                        </button>
+                                    )}
+
+                                    {canTransferSelected && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const target = selectedJob
+                                                setSelectedJob(null)
+                                                handleOpenTransfer(target)
+                                            }}
+                                            className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-1.5 text-xs font-bold text-blue-600 hover:bg-blue-100 transition cursor-pointer"
+                                        >
+                                            <ArrowRightLeft size={13} />
+                                            <span>Transfer Job</span>
+                                        </button>
+                                    )}
+                                </div>
+
+                                <button
+                                    type="button"
+                                    onClick={() => setSelectedJob(null)}
+                                    className="rounded-xl bg-primary px-4 py-1.5 text-xs font-bold text-white hover:bg-primary-hover shadow-xs transition cursor-pointer"
+                                >
+                                    Close
+                                </button>
+                            </div>
+                        </div>
                     </div>
-                </>
-            )}
+                )
+            })()}
 
-            {/* View Job Details Modal */}
-            {selectedJob && (
+            {/* Owner Assign Technician Modal */}
+            {assignJob && (
                 <div
                     role="dialog"
                     aria-modal="true"
-                    aria-labelledby="job-details-title"
+                    aria-labelledby="assign-tech-title"
                     className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs animate-in fade-in duration-200"
                 >
-                    <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
+                    <div className="w-full max-w-md overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
                         <div className="flex items-center justify-between border-b border-border bg-neutral-light/30 px-5 py-4">
                             <div>
-                                <h3 id="job-details-title" className="text-sm font-bold text-text">
-                                    Work Order Details
+                                <h3
+                                    id="assign-tech-title"
+                                    className="flex items-center gap-2 text-sm font-bold text-text"
+                                >
+                                    <UserPlus size={16} className="text-primary" />
+                                    {assignJob.technician_name ? 'Reassign Technician' : 'Assign Technician'}
                                 </h3>
-                                <p className="text-[11px] font-bold text-primary mt-0.5">
-                                    {selectedJob.job_number || `JOB-${selectedJob.id}`}
-                                    {selectedJob.customer_code && ` • Ref: ${selectedJob.customer_code}`}
+                                <p className="mt-0.5 text-[11px] font-bold text-primary">
+                                    {formatShortJobCode(assignJob.job_number, assignJob.id)} • {assignJob.customer_name}
                                 </p>
                             </div>
                             <button
                                 type="button"
-                                onClick={() => setSelectedJob(null)}
+                                onClick={() => setAssignJob(null)}
                                 className="rounded-lg p-1.5 text-muted hover:bg-neutral-light hover:text-text transition cursor-pointer"
                             >
                                 <X size={18} />
                             </button>
                         </div>
 
-                        <div className="max-h-[75vh] space-y-4 overflow-y-auto p-5 text-xs">
-                            {/* 1. Customer & Location (Always visible) */}
-                            <div className="rounded-xl border border-border/80 bg-neutral-light/20 p-3.5 space-y-2">
-                                <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
-                                    Customer & Location
-                                </p>
-                                <div className="space-y-1">
-                                    <p className="text-sm font-bold text-text">
-                                        {selectedJob.customer_name || 'Customer'}
-                                    </p>
-                                    {(selectedJob.customer_phone || selectedJob.customer_mobile) && (
-                                        <p className="flex items-center gap-1.5 text-muted">
-                                            <Phone size={12} /> +91{' '}
-                                            {selectedJob.customer_phone || selectedJob.customer_mobile}
-                                        </p>
-                                    )}
-                                    {selectedJob.customer_alternate_phone && (
-                                        <p className="flex items-center gap-1.5 text-muted">
-                                            <Phone size={12} /> Alt: +91 {selectedJob.customer_alternate_phone}
-                                        </p>
-                                    )}
-                                    {selectedJob.customer_email && (
-                                        <p className="flex items-center gap-1.5 text-muted">
-                                            <Mail size={12} /> {selectedJob.customer_email}
-                                        </p>
-                                    )}
-                                    {(selectedJob.customer_address || selectedJob.site_address) && (
-                                        <p className="flex items-start gap-1.5 text-muted pt-1">
-                                            <MapPin size={12} className="mt-0.5 shrink-0" />
-                                            <span>
-                                                {selectedJob.customer_address || selectedJob.site_address}
-                                                {selectedJob.customer_city ? `, ${selectedJob.customer_city}` : ''}
-                                                {selectedJob.customer_state ? `, ${selectedJob.customer_state}` : ''}
-                                                {selectedJob.customer_postal_code
-                                                    ? ` - ${selectedJob.customer_postal_code}`
-                                                    : ''}
-                                            </span>
-                                        </p>
-                                    )}
-                                </div>
+                        {assignError && (
+                            <div className="mx-5 mt-4 flex items-center gap-2 rounded-xl border border-danger/30 bg-danger-light p-3 text-xs text-danger">
+                                <AlertTriangle size={15} className="shrink-0" />
+                                <span>{assignError}</span>
+                            </div>
+                        )}
+
+                        <form onSubmit={handleConfirmAssignTechnician} className="p-5 space-y-4 text-xs">
+                            <div className="rounded-xl border border-border/80 bg-neutral-light/30 p-3 text-[11px] text-muted">
+                                Once assigned, this work order will be dispatched directly to the selected technician&apos;s mobile app.
                             </div>
 
-                            {/* 2. Service, Technician & Status Details (Always visible) */}
-                            <div className="grid grid-cols-2 gap-3">
-                                <div className="rounded-xl border border-border/80 p-3">
-                                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
-                                        Service Type
+                            <div>
+                                <label className="block text-xs font-bold text-text">
+                                    Select Field Technician <span className="text-red-500">*</span>
+                                </label>
+                                <select
+                                    value={selectedTechId}
+                                    onChange={(e) => setSelectedTechId(e.target.value)}
+                                    disabled={isLoadingTechnicians}
+                                    className="mt-1.5 w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs font-medium text-text outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                                    required
+                                >
+                                    <option value="">-- Choose Technician --</option>
+                                    {technicians.map((tech) => {
+                                        const poolTag =
+                                            (tech as Technician & { _poolLabel?: string })._poolLabel ||
+                                            'Owner Team'
+                                        const availTag =
+                                            tech.is_available === false ? 'Busy' : 'Available'
+                                        return (
+                                            <option key={tech.id} value={String(tech.id)}>
+                                                {tech.full_name} • {poolTag} ({availTag})
+                                            </option>
+                                        )
+                                    })}
+                                </select>
+                                {isLoadingTechnicians && (
+                                    <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-muted">
+                                        <RefreshCw size={11} className="animate-spin" />
+                                        Loading technicians...
                                     </p>
-                                    <p className="mt-1 font-bold text-text">
-                                        {selectedJob.service_type || selectedJob.type_of_work || 'AC Installation'}
-                                    </p>
-                                </div>
-
-                                <div className="rounded-xl border border-border/80 p-3">
-                                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
-                                        Priority
-                                    </p>
-                                    <div className="mt-1">
-                                        <span
-                                            className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${priorityBadgeClass(
-                                                selectedJob.priority || selectedJob.work_priority || 'normal',
-                                            )}`}
-                                        >
-                                            {formatLabel(selectedJob.priority || selectedJob.work_priority)}
-                                        </span>
-                                    </div>
-                                </div>
-
-                                <div className="rounded-xl border border-border/80 p-3">
-                                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
-                                        Scheduled Date & Time
-                                    </p>
-                                    <p className="mt-1 font-bold text-text">
-                                        {formatDate(selectedJob.scheduled_date)}
-                                        {selectedJob.scheduled_time && ` at ${selectedJob.scheduled_time}`}
-                                    </p>
-                                </div>
-
-                                <div className="rounded-xl border border-border/80 p-3">
-                                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
-                                        Estimated Amount
-                                    </p>
-                                    <p className="mt-1 font-bold text-success">
-                                        {selectedJob.estimated_amount !== null &&
-                                        selectedJob.estimated_amount !== undefined
-                                            ? `₹${Number(selectedJob.estimated_amount).toLocaleString('en-IN')}`
-                                            : 'Not specified'}
-                                    </p>
-                                </div>
-
-                                <div className="rounded-xl border border-border/80 p-3">
-                                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
-                                        Assigned Technician
-                                    </p>
-                                    <p className="mt-1 font-bold text-text">
-                                        {selectedJob.technician_name || 'Unassigned'}
-                                    </p>
-                                </div>
-
-                                <div className="rounded-xl border border-border/80 p-3">
-                                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
-                                        Current Status
-                                    </p>
-                                    <div className="mt-1">
-                                        <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold bg-neutral-light text-text ring-1 ring-border capitalize">
-                                            {formatLabel(normalizeWorkStatus(selectedJob.status))}
-                                        </span>
-                                    </div>
-                                </div>
+                                )}
                             </div>
 
-                            {/* 3. Problem Description (Always visible if present) */}
-                            {(selectedJob.problem_description || selectedJob.remarks) && (
-                                <div className="rounded-xl border border-border/80 p-3.5 space-y-1">
-                                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
-                                        Problem Description
-                                    </p>
-                                    <p className="text-text leading-relaxed">
-                                        {selectedJob.problem_description || selectedJob.remarks}
-                                    </p>
-                                </div>
-                            )}
-
-                            {/* 4. Incentive Details — Visible ONLY when Work Status is Completed */}
-                            {normalizeWorkStatus(selectedJob.status) === 'completed' &&
-                                (() => {
-                                    const jobIncentives = resolveCompletedJobIncentives(selectedJob)
-                                    const totalCalculatedIncentive = jobIncentives.reduce(
-                                        (sum, r) => sum + r.calculated_incentive,
-                                        0,
-                                    )
-                                    const totalServiceAmount = jobIncentives.reduce(
-                                        (sum, r) => sum + r.amount,
-                                        0,
-                                    )
-
-                                    return (
-                                        <div className="rounded-xl border border-primary/25 bg-primary-light/10 p-3.5 space-y-2.5">
-                                            <div className="flex flex-wrap items-center justify-between gap-2">
-                                                <div>
-                                                    <p className="text-[10px] font-bold uppercase tracking-wider text-primary">
-                                                        Incentive Details & Calculation
-                                                    </p>
-                                                    <p className="text-[10px] text-muted">
-                                                        Configured by Owner · Visible after completion
-                                                    </p>
-                                                </div>
-                                                <div className="flex items-center gap-2">
-                                                    <span className="rounded-full bg-success-light px-2.5 py-0.5 text-[10px] font-bold text-success ring-1 ring-success/20">
-                                                        Calculated Incentive: ₹
-                                                        {totalCalculatedIncentive.toLocaleString('en-IN')}
-                                                    </span>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            const target = selectedJob
-                                                            setSelectedJob(null)
-                                                            handleOpenEdit(target)
-                                                        }}
-                                                        className="inline-flex items-center gap-1 rounded-lg border border-primary/30 bg-surface px-2 py-0.5 text-[10px] font-bold text-primary hover:bg-primary hover:text-white transition cursor-pointer"
-                                                    >
-                                                        <Edit2 size={10} />
-                                                        <span>Edit Incentives</span>
-                                                    </button>
-                                                </div>
-                                            </div>
-
-                                            {jobIncentives.length === 0 ? (
-                                                <div className="rounded-xl border border-border bg-surface px-4 py-4 text-center space-y-2">
-                                                    <p className="text-xs font-semibold text-text">
-                                                        No incentive details configured for this work order yet
-                                                    </p>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            const target = selectedJob
-                                                            setSelectedJob(null)
-                                                            handleOpenEdit(target)
-                                                        }}
-                                                        className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-[11px] font-bold text-white hover:bg-primary-hover transition cursor-pointer"
-                                                    >
-                                                        <Plus size={12} />
-                                                        <span>Add Incentive Details</span>
-                                                    </button>
-                                                </div>
-                                            ) : (
-                                                <div className="overflow-x-auto rounded-xl border border-border bg-surface">
-                                                    <table className="w-full border-collapse text-left text-xs">
-                                                        <thead>
-                                                            <tr className="border-b border-border bg-neutral-light/60 text-[10px] font-bold uppercase tracking-wider text-muted">
-                                                                <th className="px-2.5 py-2">Description</th>
-                                                                <th className="px-2 py-2 text-center">Qty/Meter</th>
-                                                                <th className="px-2 py-2 text-right">Per-Unit Price</th>
-                                                                <th className="px-2 py-2 text-right">
-                                                                    Incentive / Unit
-                                                                </th>
-                                                                <th className="px-2 py-2 text-right">
-                                                                    Calc. Incentive
-                                                                </th>
-                                                                <th className="px-2.5 py-2 text-right">Amount</th>
-                                                            </tr>
-                                                        </thead>
-                                                        <tbody className="divide-y divide-border/70">
-                                                            {jobIncentives.map((row) => (
-                                                                <tr key={row.id}>
-                                                                    <td className="px-2.5 py-2 font-semibold text-text">
-                                                                        {row.description}
-                                                                    </td>
-                                                                    <td className="px-2 py-2 text-center text-muted">
-                                                                        {row.qty_meter}
-                                                                    </td>
-                                                                    <td className="px-2 py-2 text-right text-text tabular-nums">
-                                                                        ₹{row.per_qty_price.toLocaleString('en-IN')}
-                                                                    </td>
-                                                                    <td className="px-2 py-2 text-right text-muted tabular-nums">
-                                                                        ₹{row.unit_incentive.toLocaleString('en-IN')}
-                                                                    </td>
-                                                                    <td className="px-2 py-2 text-right font-bold text-primary tabular-nums">
-                                                                        ₹
-                                                                        {row.calculated_incentive.toLocaleString(
-                                                                            'en-IN',
-                                                                        )}
-                                                                    </td>
-                                                                    <td className="px-2.5 py-2 text-right font-bold text-text tabular-nums">
-                                                                        ₹{row.amount.toLocaleString('en-IN')}
-                                                                    </td>
-                                                                </tr>
-                                                            ))}
-                                                        </tbody>
-                                                        <tfoot>
-                                                            <tr className="border-t border-border bg-neutral-light/40 font-bold">
-                                                                <td
-                                                                    colSpan={4}
-                                                                    className="px-2.5 py-2 text-right text-muted"
-                                                                >
-                                                                    Total
-                                                                </td>
-                                                                <td className="px-2 py-2 text-right text-primary tabular-nums">
-                                                                    ₹{totalCalculatedIncentive.toLocaleString('en-IN')}
-                                                                </td>
-                                                                <td className="px-2.5 py-2 text-right text-success tabular-nums">
-                                                                    ₹{totalServiceAmount.toLocaleString('en-IN')}
-                                                                </td>
-                                                            </tr>
-                                                        </tfoot>
-                                                    </table>
-                                                </div>
-                                            )}
-                                        </div>
-                                    )
-                                })()}
-
-                            {selectedJob.created_at && (
-                                <p className="text-[10px] text-muted text-right">
-                                    Created: {new Date(selectedJob.created_at).toLocaleString('en-IN')}
-                                </p>
-                            )}
-                        </div>
-
-                        <div className="border-t border-border bg-neutral-light/30 px-5 py-3 text-right">
-                            <button
-                                type="button"
-                                onClick={() => setSelectedJob(null)}
-                                className="rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white hover:bg-primary-hover shadow-xs transition cursor-pointer"
-                            >
-                                Close
-                            </button>
-                        </div>
+                            <div className="flex items-center justify-end gap-2.5 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setAssignJob(null)}
+                                    disabled={isAssigning}
+                                    className="rounded-xl border border-border px-4 py-2 text-xs font-semibold text-text hover:bg-neutral-light transition cursor-pointer"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={isAssigning || isLoadingTechnicians || !selectedTechId}
+                                    className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-5 py-2 text-xs font-bold text-white hover:bg-primary-hover shadow-xs disabled:opacity-60 transition cursor-pointer"
+                                >
+                                    {isAssigning && <RefreshCw size={13} className="animate-spin" />}
+                                    Assign Technician
+                                </button>
+                            </div>
+                        </form>
                     </div>
                 </div>
             )}
 
-            {/* Edit Job Modal (PUT /api/v1/jobs/{job_id} + Owner Incentive Configuration) */}
-            {editJob && (
-                <div
-                    role="dialog"
-                    aria-modal="true"
-                    aria-labelledby="edit-job-title"
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs animate-in fade-in duration-200"
-                >
-                    <div className="w-full max-w-2xl overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
-                        <div className="flex items-center justify-between border-b border-border bg-neutral-light/30 px-5 py-4">
-                            <div>
-                                <h3 id="edit-job-title" className="text-sm font-bold text-text flex items-center gap-1.5">
-                                    <Edit2 size={15} className="text-primary" />
-                                    Edit Work Order
-                                </h3>
-                                <p className="text-[11px] font-bold text-primary mt-0.5">
-                                    {editJob.job_number || `JOB-${editJob.id}`}
-                                </p>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => setEditJob(null)}
-                                className="rounded-lg p-1.5 text-muted hover:bg-neutral-light hover:text-text transition cursor-pointer"
-                            >
-                                <X size={18} />
-                            </button>
-                        </div>
+            {/* Owner Incentive Edit Modal */}
+            {editJob && (() => {
+                const editTotalIncentive = editIncentives.reduce(
+                    (sum, r) => sum + r.unit_incentive,
+                    0,
+                )
+                const editTotalAmount = editIncentives.reduce((sum, r) => sum + r.amount, 0)
 
-                        {updateError && (
-                            <div className="mx-5 mt-4 flex items-center gap-2 rounded-xl border border-danger/30 bg-danger-light p-3 text-xs text-danger">
-                                <AlertTriangle size={15} className="shrink-0" />
-                                <span>{updateError}</span>
-                            </div>
-                        )}
-
-                        <form onSubmit={handleSaveEdit} className="max-h-[78vh] overflow-y-auto p-5 space-y-4 text-xs">
-                            {/* Customer fields */}
-                            <div className="rounded-xl border border-border/80 bg-neutral-light/20 p-3.5 space-y-3">
-                                <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
-                                    Customer Information
-                                </p>
-                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                                    <div>
-                                        <label className="block text-[11px] font-bold text-text">Customer Name</label>
-                                        <input
-                                            type="text"
-                                            value={editForm.customer_name || ''}
-                                            onChange={(e) =>
-                                                setEditForm((prev) => ({ ...prev, customer_name: e.target.value }))
-                                            }
-                                            className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text outline-none focus:border-primary"
-                                            required
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-[11px] font-bold text-text">Phone Number</label>
-                                        <input
-                                            type="tel"
-                                            maxLength={10}
-                                            value={editForm.customer_phone || ''}
-                                            onChange={(e) =>
-                                                setEditForm((prev) => ({ ...prev, customer_phone: e.target.value }))
-                                            }
-                                            className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text outline-none focus:border-primary"
-                                            required
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-[11px] font-bold text-text">Alternate Phone</label>
-                                        <input
-                                            type="tel"
-                                            maxLength={10}
-                                            value={editForm.customer_alternate_phone || ''}
-                                            onChange={(e) =>
-                                                setEditForm((prev) => ({
-                                                    ...prev,
-                                                    customer_alternate_phone: e.target.value,
-                                                }))
-                                            }
-                                            className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text outline-none focus:border-primary"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-[11px] font-bold text-text">Email Address</label>
-                                        <input
-                                            type="email"
-                                            value={editForm.customer_email || ''}
-                                            onChange={(e) =>
-                                                setEditForm((prev) => ({ ...prev, customer_email: e.target.value }))
-                                            }
-                                            className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text outline-none focus:border-primary"
-                                        />
-                                    </div>
-                                    <div className="sm:col-span-2">
-                                        <label className="block text-[11px] font-bold text-text">Address</label>
-                                        <input
-                                            type="text"
-                                            value={editForm.customer_address || ''}
-                                            onChange={(e) =>
-                                                setEditForm((prev) => ({
-                                                    ...prev,
-                                                    customer_address: e.target.value,
-                                                }))
-                                            }
-                                            className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text outline-none focus:border-primary"
-                                            required
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-[11px] font-bold text-text">City</label>
-                                        <input
-                                            type="text"
-                                            value={editForm.customer_city || ''}
-                                            onChange={(e) =>
-                                                setEditForm((prev) => ({ ...prev, customer_city: e.target.value }))
-                                            }
-                                            className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text outline-none focus:border-primary"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-[11px] font-bold text-text">Postal Code</label>
-                                        <input
-                                            type="text"
-                                            maxLength={6}
-                                            value={editForm.customer_postal_code || ''}
-                                            onChange={(e) =>
-                                                setEditForm((prev) => ({
-                                                    ...prev,
-                                                    customer_postal_code: e.target.value,
-                                                }))
-                                            }
-                                            className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text outline-none focus:border-primary"
-                                        />
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Service Details */}
-                            <div className="rounded-xl border border-border/80 p-3.5 space-y-3">
-                                <p className="text-[10px] font-bold uppercase tracking-wider text-muted">
-                                    Service & Dispatch Details
-                                </p>
-                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                                    <div>
-                                        <label className="block text-[11px] font-bold text-text">Service Type</label>
-                                        <input
-                                            type="text"
-                                            value={editForm.service_type || ''}
-                                            onChange={(e) =>
-                                                setEditForm((prev) => ({ ...prev, service_type: e.target.value }))
-                                            }
-                                            className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text outline-none focus:border-primary"
-                                            required
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-[11px] font-bold text-text">Priority</label>
-                                        <select
-                                            value={editForm.priority || 'normal'}
-                                            onChange={(e) =>
-                                                setEditForm((prev) => ({ ...prev, priority: e.target.value }))
-                                            }
-                                            className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text outline-none focus:border-primary"
-                                        >
-                                            <option value="normal">Normal</option>
-                                            <option value="high">High</option>
-                                            <option value="urgent">Urgent</option>
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label className="block text-[11px] font-bold text-text">Scheduled Date</label>
-                                        <input
-                                            type="date"
-                                            value={editForm.scheduled_date || ''}
-                                            onChange={(e) =>
-                                                setEditForm((prev) => ({ ...prev, scheduled_date: e.target.value }))
-                                            }
-                                            className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text outline-none focus:border-primary"
-                                            required
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-[11px] font-bold text-text">Scheduled Time</label>
-                                        <input
-                                            type="time"
-                                            step="1"
-                                            value={editForm.scheduled_time || '10:30:00'}
-                                            onChange={(e) =>
-                                                setEditForm((prev) => ({ ...prev, scheduled_time: e.target.value }))
-                                            }
-                                            className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text outline-none focus:border-primary"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-[11px] font-bold text-text">
-                                            Estimated Amount (₹)
-                                        </label>
-                                        <input
-                                            type="number"
-                                            min="0"
-                                            value={editForm.estimated_amount ?? 0}
-                                            onChange={(e) =>
-                                                setEditForm((prev) => ({
-                                                    ...prev,
-                                                    estimated_amount: Number(e.target.value),
-                                                }))
-                                            }
-                                            className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text outline-none focus:border-primary"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block text-[11px] font-bold text-text">Status</label>
-                                        <select
-                                            value={normalizeWorkStatus(editForm.status)}
-                                            onChange={(e) =>
-                                                setEditForm((prev) => ({ ...prev, status: e.target.value }))
-                                            }
-                                            className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text outline-none focus:border-primary capitalize"
-                                        >
-                                            <option value="pending">Pending</option>
-                                            <option value="open">Open</option>
-                                            <option value="completed">Completed</option>
-                                            <option value="cancelled">Cancelled</option>
-                                        </select>
-                                    </div>
-                                    <div className="sm:col-span-2">
-                                        <label className="block text-[11px] font-bold text-text">
-                                            Assign Technician
-                                        </label>
-                                        <select
-                                            value={String(editForm.technician_id || '')}
-                                            onChange={(e) =>
-                                                setEditForm((prev) => ({
-                                                    ...prev,
-                                                    technician_id: e.target.value ? e.target.value : null,
-                                                }))
-                                            }
-                                            className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text outline-none focus:border-primary"
-                                        >
-                                            <option value="">-- Unassigned --</option>
-                                            {technicians.map((t) => (
-                                                <option key={t.id} value={String(t.id)}>
-                                                    {t.full_name} {t.is_available === false ? '(Busy)' : '(Available)'}
-                                                </option>
-                                            ))}
-                                        </select>
-                                    </div>
-                                    <div className="sm:col-span-2">
-                                        <label className="block text-[11px] font-bold text-text">
-                                            Problem Description
-                                        </label>
-                                        <textarea
-                                            rows={2}
-                                            value={editForm.problem_description || ''}
-                                            onChange={(e) =>
-                                                setEditForm((prev) => ({
-                                                    ...prev,
-                                                    problem_description: e.target.value,
-                                                }))
-                                            }
-                                            className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text outline-none focus:border-primary"
-                                            required
-                                        />
-                                    </div>
-                                </div>
-                            </div>
-
-                            {/* Owner Incentive Details Configuration for this Work Order */}
-                            <div className="rounded-xl border border-primary/25 bg-primary-light/10 p-3.5 space-y-2.5">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <div>
-                                        <p className="text-[10px] font-bold uppercase tracking-wider text-primary">
-                                            Owner Incentive Details (For This Work Order)
-                                        </p>
-                                        <p className="text-[10px] text-muted">
-                                            Hidden while Pending/Open — automatically revealed in Details once status is Completed.
-                                        </p>
-                                    </div>
-                                    <button
-                                        type="button"
-                                        onClick={() =>
-                                            setEditIncentives((prev) => [
-                                                ...prev,
-                                                computeIncentiveLine(
-                                                    `inc-${Date.now()}`,
-                                                    editForm.service_type || 'AC Repair',
-                                                    '1',
-                                                    120,
-                                                    20,
-                                                ),
-                                            ])
-                                        }
-                                        className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white hover:bg-primary-hover transition cursor-pointer"
+                return (
+                    <div
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby="edit-job-title"
+                        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-xs animate-in fade-in duration-200"
+                    >
+                        <div className="w-full max-w-2xl overflow-hidden rounded-2xl border border-border bg-surface shadow-2xl">
+                            <div className="flex items-center justify-between border-b border-border bg-neutral-light/30 px-5 py-3.5">
+                                <div>
+                                    <h3
+                                        id="edit-job-title"
+                                        className="flex items-center gap-1.5 text-sm font-bold text-text"
                                     >
-                                        <Plus size={12} />
-                                        <span>Add Item</span>
-                                    </button>
+                                        <Edit2 size={15} className="text-primary" />
+                                        Owner Incentive Details
+                                    </h3>
+                                    <p className="mt-0.5 text-[11px] text-muted">
+                                        <span className="font-mono font-bold text-primary">
+                                            {formatShortJobCode(editJob.job_number, editJob.id)}
+                                        </span>
+                                        {' • '}
+                                        <span className="font-semibold text-text">
+                                            {editJob.customer_name || 'Customer'}
+                                        </span>
+                                        {' • '}
+                                        <span>{editJob.service_type || editJob.type_of_work || 'Service'}</span>
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={() => setEditJob(null)}
+                                    className="rounded-lg p-1 text-muted hover:bg-neutral-light hover:text-text transition cursor-pointer"
+                                >
+                                    <X size={18} />
+                                </button>
+                            </div>
+
+                            <form onSubmit={handleSaveEdit} className="p-5 space-y-3.5 text-xs">
+                                <div className="text-[11px] text-muted">
+                                    Calculation:{' '}
+                                    <strong className="text-text">(Qty/Meter × Unit Price) + Incentive</strong>
                                 </div>
 
-                                <div className="overflow-x-auto rounded-xl border border-border bg-surface">
+                                <div className="max-h-72 overflow-y-auto rounded-xl border border-border bg-surface">
                                     <table className="w-full border-collapse text-left text-xs">
-                                        <thead>
-                                            <tr className="border-b border-border bg-neutral-light/60 text-[10px] font-bold uppercase tracking-wider text-muted">
-                                                <th className="px-2.5 py-2">Description</th>
-                                                <th className="w-20 px-2 py-2">Qty/Meter</th>
-                                                <th className="w-24 px-2 py-2">Unit Price</th>
-                                                <th className="w-24 px-2 py-2">Incentive/Unit</th>
-                                                <th className="w-24 px-2 py-2 text-right">Calc. Inc.</th>
+                                        <thead className="sticky top-0 z-10 bg-neutral-light">
+                                            <tr className="border-b border-border text-[10px] font-bold uppercase tracking-wider text-muted">
+                                                <th className="px-3 py-2">Description</th>
+                                                <th className="w-24 px-2 py-2">Qty/Meter</th>
+                                                <th className="w-28 px-2 py-2">Unit Price</th>
+                                                <th className="w-28 px-2 py-2">Incentive</th>
                                                 <th className="w-24 px-2.5 py-2 text-right">Amount</th>
-                                                <th className="w-8 px-1.5 py-2" />
+                                                <th className="w-20 px-2 py-2 text-center">Action</th>
                                             </tr>
                                         </thead>
                                         <tbody className="divide-y divide-border/70">
                                             {editIncentives.length === 0 ? (
                                                 <tr>
-                                                    <td colSpan={7} className="px-3 py-3 text-center text-[11px] text-muted">
-                                                        No custom rows added. Click &ldquo;Add Item&rdquo; or a preset above to configure incentives.
+                                                    <td colSpan={6} className="px-4 py-5 text-center">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setEditIncentives([
+                                                                    createEmptyIncentiveRow(
+                                                                        editJob.service_type || '',
+                                                                    ),
+                                                                ])
+                                                            }
+                                                            className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-white hover:bg-primary-hover transition cursor-pointer"
+                                                        >
+                                                            <Plus size={13} />
+                                                            <span>Add Item</span>
+                                                        </button>
                                                     </td>
                                                 </tr>
                                             ) : (
                                                 editIncentives.map((row) => (
                                                     <tr key={row.id}>
-                                                        <td className="px-2 py-1.5">
+                                                        <td className="px-2.5 py-1.5">
                                                             <input
                                                                 type="text"
+                                                                placeholder="Service / Item"
                                                                 value={row.description}
                                                                 onChange={(e) =>
                                                                     handleUpdateEditIncentiveRow(
@@ -1705,12 +1746,13 @@ export default function WorkList() {
                                                                         e.target.value,
                                                                     )
                                                                 }
-                                                                className="w-full rounded-lg border border-border bg-surface px-2 py-1 text-xs text-text outline-none focus:border-primary"
+                                                                className="w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-text outline-none focus:border-primary"
                                                             />
                                                         </td>
                                                         <td className="px-1.5 py-1.5">
                                                             <input
                                                                 type="text"
+                                                                placeholder="1 or 2M"
                                                                 value={row.qty_meter}
                                                                 onChange={(e) =>
                                                                     handleUpdateEditIncentiveRow(
@@ -1719,7 +1761,7 @@ export default function WorkList() {
                                                                         e.target.value,
                                                                     )
                                                                 }
-                                                                className="w-full rounded-lg border border-border bg-surface px-2 py-1 text-xs text-text outline-none focus:border-primary"
+                                                                className="w-full rounded-lg border border-border bg-surface px-2 py-1.5 text-xs text-text outline-none focus:border-primary"
                                                             />
                                                         </td>
                                                         <td className="px-1.5 py-1.5">
@@ -1734,7 +1776,7 @@ export default function WorkList() {
                                                                         e.target.value,
                                                                     )
                                                                 }
-                                                                className="w-full rounded-lg border border-border bg-surface px-2 py-1 text-xs text-text tabular-nums outline-none focus:border-primary"
+                                                                className="w-full rounded-lg border border-border bg-surface px-2 py-1.5 text-xs text-text tabular-nums outline-none focus:border-primary"
                                                             />
                                                         </td>
                                                         <td className="px-1.5 py-1.5">
@@ -1749,16 +1791,13 @@ export default function WorkList() {
                                                                         e.target.value,
                                                                     )
                                                                 }
-                                                                className="w-full rounded-lg border border-border bg-surface px-2 py-1 text-xs text-text tabular-nums outline-none focus:border-primary"
+                                                                className="w-full rounded-lg border border-border bg-surface px-2 py-1.5 text-xs text-text tabular-nums outline-none focus:border-primary"
                                                             />
-                                                        </td>
-                                                        <td className="px-2 py-1.5 text-right font-bold text-primary tabular-nums">
-                                                            ₹{row.calculated_incentive.toLocaleString('en-IN')}
                                                         </td>
                                                         <td className="px-2.5 py-1.5 text-right font-bold text-text tabular-nums">
                                                             ₹{row.amount.toLocaleString('en-IN')}
                                                         </td>
-                                                        <td className="px-1.5 py-1.5 text-center">
+                                                        <td className="px-2 py-1.5 text-center">
                                                             <button
                                                                 type="button"
                                                                 onClick={() =>
@@ -1766,42 +1805,70 @@ export default function WorkList() {
                                                                         prev.filter((r) => r.id !== row.id),
                                                                     )
                                                                 }
-                                                                title="Remove row"
+                                                                title="Delete item"
                                                                 className="rounded p-1 text-muted hover:bg-danger-light hover:text-danger transition cursor-pointer"
                                                             >
-                                                                <Trash2 size={12} />
+                                                                <Trash2 size={13} />
                                                             </button>
                                                         </td>
                                                     </tr>
                                                 ))
                                             )}
                                         </tbody>
+                                        {editIncentives.length > 0 && (
+                                            <tfoot>
+                                                <tr className="border-t border-border bg-neutral-light/50 font-bold">
+                                                    <td colSpan={2} className="px-2.5 py-2">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setEditIncentives((prev) => [
+                                                                    ...prev,
+                                                                    createEmptyIncentiveRow(),
+                                                                ])
+                                                            }
+                                                            className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1 text-[11px] font-bold text-white shadow-2xs hover:bg-primary-hover transition cursor-pointer"
+                                                        >
+                                                            <Plus size={12} strokeWidth={2.5} />
+                                                            <span>Add Item</span>
+                                                        </button>
+                                                    </td>
+                                                    <td className="px-2 py-2 text-right text-muted">
+                                                        Total
+                                                    </td>
+                                                    <td className="px-2 py-2 text-primary tabular-nums">
+                                                        ₹{editTotalIncentive.toLocaleString('en-IN')}
+                                                    </td>
+                                                    <td className="px-2.5 py-2 text-right text-success tabular-nums">
+                                                        ₹{editTotalAmount.toLocaleString('en-IN')}
+                                                    </td>
+                                                    <td />
+                                                </tr>
+                                            </tfoot>
+                                        )}
                                     </table>
                                 </div>
-                            </div>
 
-                            <div className="flex items-center justify-end gap-2.5 pt-2">
-                                <button
-                                    type="button"
-                                    onClick={() => setEditJob(null)}
-                                    disabled={isUpdating}
-                                    className="rounded-xl border border-border px-4 py-2 text-xs font-semibold text-text hover:bg-neutral-light transition cursor-pointer"
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="submit"
-                                    disabled={isUpdating}
-                                    className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-5 py-2 text-xs font-bold text-white hover:bg-primary-hover shadow-xs disabled:opacity-60 transition cursor-pointer"
-                                >
-                                    {isUpdating && <RefreshCw size={13} className="animate-spin" />}
-                                    Save Changes
-                                </button>
-                            </div>
-                        </form>
+                                <div className="flex items-center justify-end gap-2.5 pt-1">
+                                    <button
+                                        type="button"
+                                        onClick={() => setEditJob(null)}
+                                        className="rounded-xl border border-border px-4 py-2 text-xs font-semibold text-text hover:bg-neutral-light transition cursor-pointer"
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        className="rounded-xl bg-primary px-5 py-2 text-xs font-bold text-white hover:bg-primary-hover shadow-xs transition cursor-pointer"
+                                    >
+                                        Save Incentives
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
                     </div>
-                </div>
-            )}
+                )
+            })()}
 
             {/* Transfer Job Modal */}
             {transferJob && canTransfer && (
@@ -1819,10 +1886,10 @@ export default function WorkList() {
                                     className="text-sm font-bold text-text flex items-center gap-2 text-blue-600"
                                 >
                                     <ArrowRightLeft size={16} />
-                                    Transfer Work Order
+                                    Transfer Work Order to Skornet
                                 </h3>
                                 <p className="text-[11px] font-bold text-primary mt-0.5">
-                                    {transferJob.job_number || `JOB-${transferJob.id}`} • {transferJob.customer_name}
+                                    {formatShortJobCode(transferJob.job_number, transferJob.id)} • {transferJob.customer_name}
                                 </p>
                             </div>
                             <button
@@ -1843,10 +1910,9 @@ export default function WorkList() {
 
                         <form onSubmit={handleConfirmTransfer} className="p-5 space-y-4 text-xs">
                             <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-3 text-[11px] text-blue-700">
-                                <p className="font-semibold">Admin Transfer Authorization</p>
+                                <p className="font-semibold">Work Transfer Request</p>
                                 <p className="mt-0.5 text-blue-600/80">
-                                    Transferring this work order will re-route it to an authorized partner or
-                                    business owner.
+                                    If your technicians are unavailable, transferring this work order will route it to Skornet for dispatch.
                                 </p>
                             </div>
 
@@ -1856,7 +1922,7 @@ export default function WorkList() {
                                 </label>
                                 <textarea
                                     rows={3}
-                                    placeholder="Explain why this job is being transferred..."
+                                    placeholder="e.g., All field technicians are occupied on scheduled jobs..."
                                     value={transferReason}
                                     onChange={(e) => setTransferReason(e.target.value)}
                                     className="mt-1.5 w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-text outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"

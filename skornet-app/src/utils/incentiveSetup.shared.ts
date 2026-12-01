@@ -12,6 +12,7 @@ export const INCENTIVE_SETUP_STORAGE_KEY = 'skornet_owner_incentive_setup_v1'
 export const JOB_INCENTIVES_STORAGE_KEY = 'skornet_owner_job_incentives_v1'
 
 export const DEFAULT_INCENTIVE_RATES: IncentiveRateConfig[] = []
+
 export function getOwnerIncentiveRates(): IncentiveRateConfig[] {
     try {
         const raw = localStorage.getItem(INCENTIVE_SETUP_STORAGE_KEY)
@@ -68,18 +69,21 @@ export function parseNumericQty(qtyMeter: string | number | null | undefined): n
     return match ? parseFloat(match[1]) : 1
 }
 
+/**
+ * Formula:
+ * Amount = (Qty/Meter × Unit Price) + Incentive
+ */
 export function computeIncentiveLine(
     id: string,
     description: string,
     qtyMeter: string,
     perQtyPrice: number,
-    unitIncentive: number,
+    incentive: number,
 ): JobIncentiveItem {
     const qty = parseNumericQty(qtyMeter)
     const cleanPrice = Number.isFinite(perQtyPrice) ? Math.max(0, perQtyPrice) : 0
-    const cleanIncentive = Number.isFinite(unitIncentive) ? Math.max(0, unitIncentive) : 0
-    const calculatedIncentive = Math.round(qty * cleanIncentive * 100) / 100
-    const amount = Math.round((qty * cleanPrice + calculatedIncentive) * 100) / 100
+    const cleanIncentive = Number.isFinite(incentive) ? Math.max(0, incentive) : 0
+    const amount = Math.round((qty * cleanPrice + cleanIncentive) * 100) / 100
 
     return {
         id,
@@ -87,37 +91,30 @@ export function computeIncentiveLine(
         qty_meter: qtyMeter,
         per_qty_price: cleanPrice,
         unit_incentive: cleanIncentive,
-        calculated_incentive: calculatedIncentive,
-        incentive_added: calculatedIncentive,
+        calculated_incentive: cleanIncentive,
+        incentive_added: cleanIncentive,
         amount,
     }
 }
 
 function normalizeItems(items: JobIncentiveItem[]): JobIncentiveItem[] {
     return items.map((item, index) => {
-        const qty = parseNumericQty(item.qty_meter)
-        const unitInc =
+        const incentiveVal =
             typeof item.unit_incentive === 'number'
                 ? item.unit_incentive
-                : qty > 0 && typeof item.calculated_incentive === 'number'
-                  ? item.calculated_incentive / qty
+                : typeof item.calculated_incentive === 'number'
+                  ? item.calculated_incentive
                   : 0
         return computeIncentiveLine(
             item.id || `inc-${index}`,
             item.description,
             item.qty_meter || '1',
             Number(item.per_qty_price) || 0,
-            unitInc,
+            incentiveVal,
         )
     })
 }
 
-/**
- * Resolves incentive details for a Completed work order:
- * 1. Backend-persisted job.incentives (if returned by API)
- * 2. Owner-configured per-order incentive items saved for this job
- * 3. Owner's master Incentive Setup rate matching the job's service_type
- */
 export function resolveCompletedJobIncentives(job: JobResponse): JobIncentiveItem[] {
     if (Array.isArray(job.incentives) && job.incentives.length > 0) {
         return normalizeItems(job.incentives)
@@ -128,35 +125,5 @@ export function resolveCompletedJobIncentives(job: JobResponse): JobIncentiveIte
         return normalizeItems(storedForJob)
     }
 
-    const rates = getOwnerIncentiveRates()
-    const serviceLabel = (job.service_type || job.type_of_work || '').trim()
-    if (!serviceLabel) return []
-
-    const normalizeKey = (val: string) => val.toLowerCase().replace(/\s+/g, '')
-    const targetKey = normalizeKey(serviceLabel)
-
-    const matchedRate =
-        rates.find((r) => normalizeKey(r.description) === targetKey) ||
-        rates.find(
-            (r) =>
-                targetKey.includes(normalizeKey(r.description)) ||
-                normalizeKey(r.description).includes(targetKey),
-        )
-
-    if (!matchedRate) return []
-
-    const qtyValue =
-        typeof job.quantity === 'number' && job.quantity > 0
-            ? String(job.quantity)
-            : matchedRate.default_qty_meter
-
-    return [
-        computeIncentiveLine(
-            `auto-${job.id}`,
-            matchedRate.description,
-            qtyValue,
-            matchedRate.per_qty_price,
-            matchedRate.unit_incentive,
-        ),
-    ]
+    return []
 }

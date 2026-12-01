@@ -115,29 +115,23 @@ export default function OwnerDetails() {
 
     const [errorMessage, setErrorMessage] = useState('')
 
-    // Combined View + Edit modal state
     const [viewEditOwner, setViewEditOwner] = useState<Owner | null>(null)
     const [formData, setFormData] = useState<ViewEditFormData>(initialFormData)
     const [formErrors, setFormErrors] = useState<Partial<Record<keyof ViewEditFormData, string>>>({})
     const [isSaving, setIsSaving] = useState(false)
     const [saveApiError, setSaveApiError] = useState('')
 
-    // Delete confirmation modal states
     const [deletingOwner, setDeletingOwner] = useState<Owner | null>(null)
     const [isDeleting, setIsDeleting] = useState(false)
 
-    // Rejection modal states
     const [rejectModalOwner, setRejectModalOwner] = useState<Owner | null>(null)
     const [rejectionReason, setRejectionReason] = useState('')
     const [isRejecting, setIsRejecting] = useState(false)
 
-    // Approval action loading states
     const [approvingOwnerId, setApprovingOwnerId] = useState<string | null>(null)
 
-    // Floating action menu (fixed coords outside table overflow)
     const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null)
 
-    // Action loading indicator for activate/deactivate
     const [actionLoadingId, setActionLoadingId] = useState<string | null>(null)
 
     const [loadingOwners, setLoadingOwners] = useState(false)
@@ -151,7 +145,6 @@ export default function OwnerDetails() {
         })
     }
 
-    // Auto-dismiss floating menu on click outside, scroll, or resize
     useEffect(() => {
         if (!menuAnchor) return
 
@@ -167,7 +160,6 @@ export default function OwnerDetails() {
         }
     }, [menuAnchor])
 
-    // Fetch owners list from backend
     useEffect(() => {
         let cancelled = false
 
@@ -218,12 +210,16 @@ export default function OwnerDetails() {
         setRefreshKey((current) => current + 1)
     }
 
-    // Open unified View & Edit form modal
     const handleOpenViewEdit = (owner: Owner) => {
         setViewEditOwner(owner)
         setFormData({
             business_name: owner.business_name || owner.company_name || owner.businessName || '',
-            contact_person_name: owner.contact_person_name || owner.contactPersonName || owner.ownerName || owner.fullName || '',
+            contact_person_name:
+                owner.contact_person_name ||
+                owner.contactPersonName ||
+                owner.ownerName ||
+                owner.fullName ||
+                '',
             contact_phone: owner.contact_phone || owner.mobileNo || owner.phone || '',
             business_email: owner.business_email || owner.email || '',
             business_phone: owner.business_phone || owner.telephoneNo || '',
@@ -269,7 +265,6 @@ export default function OwnerDetails() {
         return Object.keys(errors).length === 0
     }
 
-    // Save changes via PUT /api/v1/owners/{owner_id}
     const handleSaveViewEdit = async (e: React.FormEvent) => {
         e.preventDefault()
         if (!viewEditOwner) return
@@ -307,7 +302,6 @@ export default function OwnerDetails() {
         }
     }
 
-    // Toggle Activate / Deactivate status
     const handleToggleStatus = async (owner: Owner) => {
         const ownerIdStr = String(owner.id)
         setActionLoadingId(ownerIdStr)
@@ -316,28 +310,39 @@ export default function OwnerDetails() {
         try {
             if (isCurrentlyActive) {
                 await deactivateOwnerService(owner.id)
-                showToast(`Owner "${owner.business_name || owner.company_name || 'profile'}" deactivated successfully.`, 'success')
+                showToast(
+                    `Owner "${owner.business_name || owner.company_name || 'profile'}" deactivated successfully.`,
+                    'success',
+                )
             } else {
                 await activateOwnerService(owner.id)
-                showToast(`Owner "${owner.business_name || owner.company_name || 'profile'}" activated successfully.`, 'success')
+                showToast(
+                    `Owner "${owner.business_name || owner.company_name || 'profile'}" activated successfully.`,
+                    'success',
+                )
             }
             setRefreshKey((k) => k + 1)
         } catch (err: unknown) {
-            const msg = err instanceof Error ? err.message : `Failed to ${isCurrentlyActive ? 'deactivate' : 'activate'} owner`
+            const msg =
+                err instanceof Error
+                    ? err.message
+                    : `Failed to ${isCurrentlyActive ? 'deactivate' : 'activate'} owner`
             showToast(msg, 'error')
         } finally {
             setActionLoadingId(null)
         }
     }
 
-    // Delete owner
     const handleConfirmDelete = async () => {
         if (!deletingOwner) return
 
         setIsDeleting(true)
         try {
             await deleteOwnerService(deletingOwner.id)
-            showToast(`Owner "${deletingOwner.business_name || deletingOwner.company_name || 'profile'}" deleted successfully.`, 'success')
+            showToast(
+                `Owner "${deletingOwner.business_name || deletingOwner.company_name || 'profile'}" deleted successfully.`,
+                'success',
+            )
             setDeletingOwner(null)
             setRefreshKey((k) => k + 1)
         } catch (err: unknown) {
@@ -348,7 +353,6 @@ export default function OwnerDetails() {
         }
     }
 
-    // Approve owner registration
     const handleApproveOwner = async (owner: Owner) => {
         const ownerId = String(owner.id)
         setApprovingOwnerId(ownerId)
@@ -382,13 +386,11 @@ export default function OwnerDetails() {
         }
     }
 
-    // Open reject modal
     const handleOpenRejectModal = (owner: Owner) => {
         setRejectModalOwner(owner)
         setRejectionReason('')
     }
 
-    // Confirm reject owner registration
     const handleConfirmReject = async () => {
         if (!rejectModalOwner) return
 
@@ -426,8 +428,6 @@ export default function OwnerDetails() {
         }
     }
 
-    // Status counts for toolbar tabs
-    // Status counts for toolbar tabs
     const counts = useMemo(() => {
         const total = owners.length
         const pending = owners.filter(
@@ -447,7 +447,6 @@ export default function OwnerDetails() {
         return { all: total, pending, approved, rejected, active, inactive }
     }, [owners])
 
-    // Unique cities count (normalized so 'dgl' and 'Dindigul' don't double-count)
     const uniqueCitiesCount = useMemo(() => {
         const set = new Set(
             owners
@@ -457,7 +456,6 @@ export default function OwnerDetails() {
         return set.size
     }, [owners])
 
-    // Tab-filtered owners
     const tabFilteredOwners = useMemo(() => {
         if (statusTab === 'pending') {
             return owners.filter(
@@ -498,8 +496,6 @@ export default function OwnerDetails() {
         { key: 'inactive' as const, label: 'Inactive', count: counts.inactive },
     ]
 
-    // Columns definition with sorting, filtering, hiding, and resizing (matching Technician page)
-    // Columns definition with sorting, filtering, hiding, and resizing (matching Technician page)
     const columns: ColumnDef<Owner>[] = useMemo(
         () => [
             {
@@ -513,12 +509,18 @@ export default function OwnerDetails() {
                     const name = row.companyName || row.businessName || row.business_name || '—'
                     const gst = row.gstNo || row.gst_number
                     return (
-                        <div className="max-w-[160px] min-w-0">
-                            <p className="truncate text-xs font-bold text-text hover:text-primary transition-colors" title={name}>
-                              {name}
+                        <div className="max-w-[135px] min-w-0">
+                            <p
+                                className="truncate text-xs font-bold text-text hover:text-primary transition-colors"
+                                title={name}
+                            >
+                                {name}
                             </p>
-                            <p className="truncate text-[11px] text-muted font-mono mt-0.5" title={gst || ''}>
-                              {gst ? `GST: ${gst}` : 'GST not provided'}
+                            <p
+                                className="truncate text-[10px] text-muted font-mono mt-0.5"
+                                title={gst || ''}
+                            >
+                                {gst ? `GST: ${gst}` : 'GST not provided'}
                             </p>
                         </div>
                     )
@@ -526,7 +528,7 @@ export default function OwnerDetails() {
             },
             {
                 id: 'owner_name',
-                header: 'Owner / Contact Person',
+                header: 'Owner Name',
                 accessorFn: (o) =>
                     o.contactPersonName ||
                     o.contact_person_name ||
@@ -546,7 +548,9 @@ export default function OwnerDetails() {
                         row.full_name ||
                         '—'
                     return (
-                        <p className="text-xs font-semibold text-text">{personName}</p>
+                        <p className="max-w-[115px] truncate text-xs font-semibold text-text" title={personName}>
+                            {personName}
+                        </p>
                     )
                 },
             },
@@ -573,15 +577,15 @@ export default function OwnerDetails() {
                     const email = row.businessEmail || row.business_email || row.email
                     const phone = row.contact_phone || row.mobileNo || row.phone
                     return (
-                        <div className="max-w-[170px] space-y-0.5 text-xs">
-                          <p className="flex items-center gap-1.5 text-text" title={email || ''}>
-                          <Mail size={12} className="text-muted shrink-0" />
-                          <span className="truncate">{email || '—'}</span>
-                          </p>
-                          <p className="flex items-center gap-1.5 text-muted tabular-nums">
-                          <Phone size={12} className="text-muted shrink-0" />
-                          <span className="truncate">{phone ? `+91 ${phone}` : '—'}</span>
-                          </p>
+                        <div className="max-w-[140px] space-y-0.5 text-xs">
+                            <p className="flex items-center gap-1 text-text" title={email || ''}>
+                                <Mail size={11} className="text-muted shrink-0" />
+                                <span className="truncate">{email || '—'}</span>
+                            </p>
+                            <p className="flex items-center gap-1 text-[11px] text-muted tabular-nums">
+                                <Phone size={11} className="text-muted shrink-0" />
+                                <span className="truncate">{phone ? `+91 ${phone}` : '—'}</span>
+                            </p>
                         </div>
                     )
                 },
@@ -598,13 +602,13 @@ export default function OwnerDetails() {
                     const pan = row.panNo || row.pan_number
                     const gst = row.gstNo || row.gst_number
                     return (
-                        <div className="space-y-0.5 font-mono text-xs">
-                            <p className="text-text font-medium">
-                                <span className="text-muted mr-1 font-sans text-[11px]">PAN:</span>
+                        <div className="max-w-[135px] space-y-0.5 font-mono text-[11px]">
+                            <p className="truncate text-text font-medium" title={pan || ''}>
+                                <span className="text-muted mr-1 font-sans text-[10px]">PAN:</span>
                                 {pan || '—'}
                             </p>
-                            <p className="text-muted">
-                                <span className="text-muted mr-1 font-sans text-[11px]">GST:</span>
+                            <p className="truncate text-muted" title={gst || ''}>
+                                <span className="text-muted mr-1 font-sans text-[10px]">GST:</span>
                                 {gst || '—'}
                             </p>
                         </div>
@@ -631,11 +635,11 @@ export default function OwnerDetails() {
                     const pin = row.postal_code || row.pincode
                     const address = row.address || row.registeredAddress || row.addressLine
                     return (
-                        <div className="max-w-[165px] text-xs">
+                        <div className="max-w-[135px] text-xs">
                             <p className="flex items-center gap-1 font-semibold text-text">
-                                <MapPin size={12} className="text-muted shrink-0" />
+                                <MapPin size={11} className="text-muted shrink-0" />
                                 <span className="truncate">{cityState || '—'}</span>
-                                {pin && <span className="text-muted font-normal shrink-0">({pin})</span>}
+                                {pin && <span className="text-muted font-normal shrink-0 text-[10px]">({pin})</span>}
                             </p>
                             {address && (
                                 <p className="truncate text-[11px] text-muted mt-0.5" title={address}>
@@ -662,8 +666,8 @@ export default function OwnerDetails() {
                     const status = (row.approval_status || row.approvalStatus || 'pending').toLowerCase()
                     if (status === 'approved') {
                         return (
-                            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
-                                <CheckCircle2 size={12} className="shrink-0 text-emerald-600" />
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                                <CheckCircle2 size={11} className="shrink-0 text-emerald-600" />
                                 Approved
                             </span>
                         )
@@ -674,13 +678,13 @@ export default function OwnerDetails() {
                             <div className="space-y-0.5">
                                 <span
                                     title={reason ? `Reason: ${reason}` : 'Registration Rejected'}
-                                    className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-rose-200"
+                                    className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700 ring-1 ring-rose-200"
                                 >
-                                    <XCircle size={12} className="shrink-0 text-rose-600" />
+                                    <XCircle size={11} className="shrink-0 text-rose-600" />
                                     Rejected
                                 </span>
                                 {reason && (
-                                    <p className="max-w-[130px] truncate text-[10px] text-rose-600 font-medium" title={reason}>
+                                    <p className="max-w-[100px] truncate text-[10px] text-rose-600 font-medium" title={reason}>
                                         {reason}
                                     </p>
                                 )}
@@ -688,8 +692,8 @@ export default function OwnerDetails() {
                         )
                     }
                     return (
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700 ring-1 ring-amber-200">
-                            <Clock size={12} className="shrink-0 text-amber-600" />
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700 ring-1 ring-amber-200">
+                            <Clock size={11} className="shrink-0 text-amber-600" />
                             Pending
                         </span>
                     )
@@ -714,14 +718,16 @@ export default function OwnerDetails() {
                     const isActive = app === 'approved' && Boolean(row.isActive ?? row.is_active)
                     return (
                         <span
-                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${isActive
-                                ? 'bg-success-light text-success ring-1 ring-success/20'
-                                : 'bg-neutral-light text-muted ring-1 ring-border'
-                                }`}
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                isActive
+                                    ? 'bg-success-light text-success ring-1 ring-success/20'
+                                    : 'bg-neutral-light text-muted ring-1 ring-border'
+                            }`}
                         >
                             <span
-                                className={`h-1.5 w-1.5 rounded-full ${isActive ? 'bg-success' : 'bg-muted'
-                                    }`}
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                    isActive ? 'bg-success' : 'bg-muted'
+                                }`}
                             />
                             {isActive ? 'Active' : 'Inactive'}
                         </span>
@@ -737,11 +743,16 @@ export default function OwnerDetails() {
                 enableHiding: false,
                 cell: ({ row }) => {
                     const isMenuOpen = menuAnchor?.owner.id === row.id
-                    const isRowLoading = actionLoadingId === String(row.id) || approvingOwnerId === String(row.id)
-                    const approvalStatus = (row.approval_status || row.approvalStatus || 'pending').toLowerCase()
+                    const isRowLoading =
+                        actionLoadingId === String(row.id) || approvingOwnerId === String(row.id)
+                    const approvalStatus = (
+                        row.approval_status ||
+                        row.approvalStatus ||
+                        'pending'
+                    ).toLowerCase()
 
                     return (
-                        <div className="inline-flex items-center justify-end gap-1.5">
+                        <div className="inline-flex items-center justify-end gap-1">
                             {approvalStatus === 'pending' && (
                                 <>
                                     <button
@@ -752,9 +763,9 @@ export default function OwnerDetails() {
                                         }}
                                         disabled={isRowLoading}
                                         title="Approve Owner"
-                                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 hover:text-emerald-700 transition cursor-pointer disabled:opacity-50"
+                                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 hover:text-emerald-700 transition cursor-pointer disabled:opacity-50"
                                     >
-                                        <Check size={14} strokeWidth={2.5} />
+                                        <Check size={13} strokeWidth={2.5} />
                                     </button>
                                     <button
                                         type="button"
@@ -764,9 +775,9 @@ export default function OwnerDetails() {
                                         }}
                                         disabled={isRowLoading}
                                         title="Reject Owner"
-                                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 hover:text-rose-700 transition cursor-pointer disabled:opacity-50"
+                                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 hover:text-rose-700 transition cursor-pointer disabled:opacity-50"
                                     >
-                                        <X size={14} strokeWidth={2.5} />
+                                        <X size={13} strokeWidth={2.5} />
                                     </button>
                                 </>
                             )}
@@ -780,7 +791,6 @@ export default function OwnerDetails() {
                                     }
 
                                     const rect = e.currentTarget.getBoundingClientRect()
-                                    // If less than 250px of space below button, flip menu upwards!
                                     const spaceBelow = window.innerHeight - rect.bottom
                                     const openUpward = spaceBelow < 250
 
@@ -793,15 +803,16 @@ export default function OwnerDetails() {
                                 }}
                                 title="Actions"
                                 aria-label="Open owner actions menu"
-                                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition cursor-pointer ${isMenuOpen
-                                    ? 'border-primary bg-primary-light text-primary shadow-xs ring-2 ring-primary/25'
-                                    : 'border-border bg-surface text-muted hover:border-neutral hover:bg-neutral-light hover:text-text'
-                                    }`}
+                                className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition cursor-pointer ${
+                                    isMenuOpen
+                                        ? 'border-primary bg-primary-light text-primary shadow-xs ring-2 ring-primary/25'
+                                        : 'border-border bg-surface text-muted hover:border-neutral hover:bg-neutral-light hover:text-text'
+                                }`}
                             >
                                 {isRowLoading ? (
-                                    <Loader2 size={15} className="animate-spin text-primary" />
+                                    <Loader2 size={14} className="animate-spin text-primary" />
                                 ) : (
-                                    <MoreHorizontal size={16} />
+                                    <MoreHorizontal size={15} />
                                 )}
                             </button>
                         </div>
@@ -811,8 +822,8 @@ export default function OwnerDetails() {
         ],
         [menuAnchor, actionLoadingId, approvingOwnerId],
     )
-                              
-            const headerActions = useMemo(
+
+    const headerActions = useMemo(
         () => (
             <button
                 type="button"
@@ -850,16 +861,14 @@ export default function OwnerDetails() {
 
     return (
         <div className="w-full space-y-4 sm:space-y-5">
-            {/* Header + Add Button */}
             <div className="w-full space-y-4 sm:space-y-5">
-            <PageHeader
-                title="Owner Management"
-                subtitle="Business owners, registration profiles, tax compliance, and platform account status."
-                actions={headerActions}
-            />
+                <PageHeader
+                    title="Owner Management"
+                    subtitle="Business owners, registration profiles, tax compliance, and platform account status."
+                    actions={headerActions}
+                />
             </div>
 
-            {/* Floating Toast Notification */}
             {toast && (
                 <Toast
                     message={toast.message}
@@ -869,7 +878,6 @@ export default function OwnerDetails() {
                 />
             )}
 
-            {/* Error message */}
             {errorMessage && (
                 <div
                     role="alert"
@@ -888,7 +896,6 @@ export default function OwnerDetails() {
                 </div>
             )}
 
-            {/* Stat Cards */}
             <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <div
                     onClick={() => setStatusTab('all')}
@@ -967,7 +974,6 @@ export default function OwnerDetails() {
                 </div>
             </section>
 
-            {/* MuiReactTable Implementation matching the Technician Page */}
             {loadingOwners ? (
                 <div className="flex flex-col items-center justify-center rounded-2xl border border-border bg-surface p-16 shadow-card">
                     <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary-light border-t-primary" />
@@ -992,10 +998,11 @@ export default function OwnerDetails() {
                                         role="tab"
                                         aria-selected={statusTab === t.key}
                                         onClick={() => setStatusTab(t.key)}
-                                        className={`rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${statusTab === t.key
-                                            ? 'bg-surface text-text shadow-2xs font-bold'
-                                            : 'text-muted hover:text-text'
-                                            }`}
+                                        className={`rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                                            statusTab === t.key
+                                                ? 'bg-surface text-text shadow-2xs font-bold'
+                                                : 'text-muted hover:text-text'
+                                        }`}
                                     >
                                         {t.label}{' '}
                                         <span className="tabular-nums text-muted font-normal ml-0.5">
@@ -1015,7 +1022,7 @@ export default function OwnerDetails() {
                 />
             )}
 
-            {/* FLOATING ACTION MENU (Escapes Table Overflow completely) */}
+            {/* FLOATING ACTION MENU */}
             {menuAnchor && (
                 <div
                     onClick={(e) => e.stopPropagation()}
@@ -1041,7 +1048,6 @@ export default function OwnerDetails() {
                         <span>View & Edit</span>
                     </button>
 
-                    {/* Approve / Reject Actions for Pending Registrations */}
                     {(menuAnchor.owner.approval_status || menuAnchor.owner.approvalStatus || 'pending').toLowerCase() === 'pending' && (
                         <>
                             <button
@@ -1228,23 +1234,28 @@ export default function OwnerDetails() {
                                             {formData.business_name || 'Owner Profile'}
                                         </h2>
                                         <span
-                                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${(viewEditOwner.isActive ?? viewEditOwner.is_active)
-                                                ? 'bg-success-light text-success ring-1 ring-success/20'
-                                                : 'bg-neutral-light text-muted ring-1 ring-border'
-                                                }`}
+                                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                                                (viewEditOwner.isActive ?? viewEditOwner.is_active)
+                                                    ? 'bg-success-light text-success ring-1 ring-success/20'
+                                                    : 'bg-neutral-light text-muted ring-1 ring-border'
+                                            }`}
                                         >
                                             <span
-                                                className={`h-1.5 w-1.5 rounded-full ${(viewEditOwner.isActive ?? viewEditOwner.is_active)
-                                                    ? 'bg-success'
-                                                    : 'bg-muted'
-                                                    }`}
+                                                className={`h-1.5 w-1.5 rounded-full ${
+                                                    (viewEditOwner.isActive ?? viewEditOwner.is_active)
+                                                        ? 'bg-success'
+                                                        : 'bg-muted'
+                                                }`}
                                             />
                                             {(viewEditOwner.isActive ?? viewEditOwner.is_active) ? 'Active' : 'Inactive'}
                                         </span>
 
-                                        {/* Approval Status Badge */}
                                         {(() => {
-                                            const appStatus = (viewEditOwner.approval_status || viewEditOwner.approvalStatus || 'pending').toLowerCase()
+                                            const appStatus = (
+                                                viewEditOwner.approval_status ||
+                                                viewEditOwner.approvalStatus ||
+                                                'pending'
+                                            ).toLowerCase()
                                             if (appStatus === 'approved') {
                                                 return (
                                                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
@@ -1286,7 +1297,6 @@ export default function OwnerDetails() {
                             </button>
                         </header>
 
-                        {/* View + Edit Form Body */}
                         <form onSubmit={handleSaveViewEdit} className="flex-1 overflow-y-auto p-6 space-y-6">
                             {saveApiError && (
                                 <div className="rounded-xl border border-danger/30 bg-danger-light p-4 text-xs font-semibold text-danger">
@@ -1294,7 +1304,6 @@ export default function OwnerDetails() {
                                 </div>
                             )}
 
-                            {/* Pending Approval Banner with Direct Actions */}
                             {(viewEditOwner.approval_status || viewEditOwner.approvalStatus || 'pending').toLowerCase() === 'pending' && (
                                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
                                     <div className="flex items-center gap-3">
@@ -1304,7 +1313,7 @@ export default function OwnerDetails() {
                                         <div>
                                             <p className="text-xs font-bold text-amber-900">Registration Pending Approval</p>
                                             <p className="text-[11px] text-amber-700">
-                                                Review the owner's company and tax details before approving access.
+                                                Review the owner&apos;s company and tax details before approving access.
                                             </p>
                                         </div>
                                     </div>
@@ -1330,7 +1339,6 @@ export default function OwnerDetails() {
                                 </div>
                             )}
 
-                            {/* Rejection Reason Notice */}
                             {viewEditOwner.rejection_reason && (
                                 <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-xs">
                                     <p className="font-bold text-rose-900">Rejection Reason</p>
@@ -1338,7 +1346,6 @@ export default function OwnerDetails() {
                                 </div>
                             )}
 
-                            {/* Section 1: Business Details */}
                             <div>
                                 <h3 className="text-xs font-bold uppercase tracking-wider text-muted mb-3">
                                     Business Information
@@ -1354,10 +1361,11 @@ export default function OwnerDetails() {
                                             onChange={(e) =>
                                                 setFormData((prev) => ({ ...prev, business_name: e.target.value }))
                                             }
-                                            className={`w-full rounded-xl border px-3.5 py-2.5 text-xs outline-none transition ${formErrors.business_name
-                                                ? 'border-danger bg-danger-light/30 focus:border-danger'
-                                                : 'border-border bg-surface focus:border-primary focus:ring-2 focus:ring-primary/20'
-                                                }`}
+                                            className={`w-full rounded-xl border px-3.5 py-2.5 text-xs outline-none transition ${
+                                                formErrors.business_name
+                                                    ? 'border-danger bg-danger-light/30 focus:border-danger'
+                                                    : 'border-border bg-surface focus:border-primary focus:ring-2 focus:ring-primary/20'
+                                            }`}
                                         />
                                         {formErrors.business_name && (
                                             <p className="mt-1 text-xs text-danger">{formErrors.business_name}</p>
@@ -1373,7 +1381,10 @@ export default function OwnerDetails() {
                                             maxLength={10}
                                             value={formData.pan_number}
                                             onChange={(e) =>
-                                                setFormData((prev) => ({ ...prev, pan_number: e.target.value.toUpperCase() }))
+                                                setFormData((prev) => ({
+                                                    ...prev,
+                                                    pan_number: e.target.value.toUpperCase(),
+                                                }))
                                             }
                                             placeholder="ABCDE1234F"
                                             className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs uppercase outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
@@ -1392,7 +1403,10 @@ export default function OwnerDetails() {
                                             maxLength={15}
                                             value={formData.gst_number}
                                             onChange={(e) =>
-                                                setFormData((prev) => ({ ...prev, gst_number: e.target.value.toUpperCase() }))
+                                                setFormData((prev) => ({
+                                                    ...prev,
+                                                    gst_number: e.target.value.toUpperCase(),
+                                                }))
                                             }
                                             placeholder="33ABCDE1234F1Z5"
                                             className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs uppercase outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
@@ -1425,7 +1439,10 @@ export default function OwnerDetails() {
                                             type="text"
                                             value={formData.alternative_phone}
                                             onChange={(e) =>
-                                                setFormData((prev) => ({ ...prev, alternative_phone: e.target.value }))
+                                                setFormData((prev) => ({
+                                                    ...prev,
+                                                    alternative_phone: e.target.value,
+                                                }))
                                             }
                                             placeholder="9845671230"
                                             className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
@@ -1434,7 +1451,6 @@ export default function OwnerDetails() {
                                 </div>
                             </div>
 
-                            {/* Section 2: Contact Person */}
                             <div className="border-t border-border pt-5">
                                 <h3 className="text-xs font-bold uppercase tracking-wider text-muted mb-3">
                                     Contact Person
@@ -1448,12 +1464,16 @@ export default function OwnerDetails() {
                                             type="text"
                                             value={formData.contact_person_name}
                                             onChange={(e) =>
-                                                setFormData((prev) => ({ ...prev, contact_person_name: e.target.value }))
+                                                setFormData((prev) => ({
+                                                    ...prev,
+                                                    contact_person_name: e.target.value,
+                                                }))
                                             }
-                                            className={`w-full rounded-xl border px-3.5 py-2.5 text-xs outline-none transition ${formErrors.contact_person_name
-                                                ? 'border-danger bg-danger-light/30 focus:border-danger'
-                                                : 'border-border bg-surface focus:border-primary focus:ring-2 focus:ring-primary/20'
-                                                }`}
+                                            className={`w-full rounded-xl border px-3.5 py-2.5 text-xs outline-none transition ${
+                                                formErrors.contact_person_name
+                                                    ? 'border-danger bg-danger-light/30 focus:border-danger'
+                                                    : 'border-border bg-surface focus:border-primary focus:ring-2 focus:ring-primary/20'
+                                            }`}
                                         />
                                         {formErrors.contact_person_name && (
                                             <p className="mt-1 text-xs text-danger">{formErrors.contact_person_name}</p>
@@ -1475,10 +1495,11 @@ export default function OwnerDetails() {
                                                 }))
                                             }
                                             placeholder="9876543210"
-                                            className={`w-full rounded-xl border px-3.5 py-2.5 text-xs outline-none transition ${formErrors.contact_phone
-                                                ? 'border-danger bg-danger-light/30 focus:border-danger'
-                                                : 'border-border bg-surface focus:border-primary focus:ring-2 focus:ring-primary/20'
-                                                }`}
+                                            className={`w-full rounded-xl border px-3.5 py-2.5 text-xs outline-none transition ${
+                                                formErrors.contact_phone
+                                                    ? 'border-danger bg-danger-light/30 focus:border-danger'
+                                                    : 'border-border bg-surface focus:border-primary focus:ring-2 focus:ring-primary/20'
+                                            }`}
                                         />
                                         {formErrors.contact_phone && (
                                             <p className="mt-1 text-xs text-danger">{formErrors.contact_phone}</p>
@@ -1493,13 +1514,17 @@ export default function OwnerDetails() {
                                             type="email"
                                             value={formData.business_email}
                                             onChange={(e) =>
-                                                setFormData((prev) => ({ ...prev, business_email: e.target.value }))
+                                                setFormData((prev) => ({
+                                                    ...prev,
+                                                    business_email: e.target.value,
+                                                }))
                                             }
                                             placeholder="contact@example.com"
-                                            className={`w-full rounded-xl border px-3.5 py-2.5 text-xs outline-none transition ${formErrors.business_email
-                                                ? 'border-danger bg-danger-light/30 focus:border-danger'
-                                                : 'border-border bg-surface focus:border-primary focus:ring-2 focus:ring-primary/20'
-                                                }`}
+                                            className={`w-full rounded-xl border px-3.5 py-2.5 text-xs outline-none transition ${
+                                                formErrors.business_email
+                                                    ? 'border-danger bg-danger-light/30 focus:border-danger'
+                                                    : 'border-border bg-surface focus:border-primary focus:ring-2 focus:ring-primary/20'
+                                            }`}
                                         />
                                         {formErrors.business_email && (
                                             <p className="mt-1 text-xs text-danger">{formErrors.business_email}</p>
@@ -1508,7 +1533,6 @@ export default function OwnerDetails() {
                                 </div>
                             </div>
 
-                            {/* Section 3: Registered Address */}
                             <div className="border-t border-border pt-5">
                                 <h3 className="text-xs font-bold uppercase tracking-wider text-muted mb-3">
                                     Registered Address
@@ -1580,9 +1604,6 @@ export default function OwnerDetails() {
                                 </div>
                             </div>
 
-                            {/* Section 4: Read-Only System Details */}
-
-
                             <footer className="flex justify-end gap-3 border-t border-border pt-5">
                                 <button
                                     type="button"
@@ -1646,7 +1667,10 @@ export default function OwnerDetails() {
                             <p className="text-xs text-muted leading-relaxed">
                                 Are you sure you want to permanently delete{' '}
                                 <strong className="text-text font-bold">
-                                    {deletingOwner.business_name || deletingOwner.businessName || deletingOwner.companyName || 'this owner'}
+                                    {deletingOwner.business_name ||
+                                        deletingOwner.businessName ||
+                                        deletingOwner.companyName ||
+                                        'this owner'}
                                 </strong>
                                 ?
                             </p>

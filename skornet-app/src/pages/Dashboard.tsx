@@ -1,5 +1,5 @@
 import { useCallback, useState, useMemo, useEffect } from 'react'
-import { PageHeader } from '../context/PageHeaderContext'   
+import { PageHeader } from '../context/PageHeaderContext'
 import { useNavigate } from 'react-router-dom'
 import {
     Activity,
@@ -11,6 +11,7 @@ import {
     CheckCircle2,
     Clock,
     FileText,
+    IndianRupee,
     Layers,
     Phone,
     PieChart,
@@ -21,6 +22,7 @@ import {
     Users,
     Wrench,
     Sparkles,
+    XCircle,
     Zap,
 } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
@@ -28,6 +30,8 @@ import { initialOwners, initials, jobCode, type Owner } from '../utils/owner.sha
 import { getJobsService } from '../services/work.service'
 import { getTechniciansService } from '../services/technician.service'
 import { getOwnersService } from '../services/owner.service'
+import { resolveCompletedJobIncentives } from '../utils/incentiveSetup.shared'
+import type { JobResponse } from '../types/work.types'
 import { technicians } from './TechnicianList'
 import type { Technician } from './TechnicianList'
 import AddTechnicianModal from './AddTechnicianPage'
@@ -46,46 +50,30 @@ type PeopleStats = {
 
 type JobStats = {
     total: number
+    pending: number
     open: number
-    inProgress: number
     completed: number
-    overdue: number
-}
-
-type DashboardData = {
-    owners: PeopleStats
-    technicians: PeopleStats
-    pendingDocuments: number
-    jobs: JobStats
+    cancelled: number
 }
 
 type Period = 'daily' | 'weekly' | 'monthly'
+type DashboardDateFilter = 'all' | 'today' | 'week' | 'month'
 
 /* ---------------------------- */
-/*    Platform Admin Mock Data     */
+/*    Fallback Platform Data    */
 /* ---------------------------- */
 
-const platformData: DashboardData = {
-    owners: { total: 120, active: 96, inactive: 24 },
-    technicians: { total: 340, active: 285, inactive: 55 },
-    pendingDocuments: 18,
-    jobs: {
-        total: 1250,
-        open: 210,
-        inProgress: 145,
-        completed: 860,
-        overdue: 35,
-    },
-}
+const fallbackOwners: PeopleStats = { total: 0, active: 0, inactive: 0 }
+const fallbackTechnicians: PeopleStats = { total: 0, active: 0, inactive: 0 }
 
-const platformWeeklyVelocity = [
-    { day: 'Mon', completed: 95, active: 48 },
-    { day: 'Tue', completed: 120, active: 55 },
-    { day: 'Wed', completed: 145, active: 58 },
-    { day: 'Thu', completed: 130, active: 52 },
-    { day: 'Fri', completed: 165, active: 62 },
-    { day: 'Sat', completed: 115, active: 45 },
-    { day: 'Sun', completed: 90, active: 35 },
+const emptyWeeklyVelocity = [
+    { day: 'Mon', completed: 0, active: 0 },
+    { day: 'Tue', completed: 0, active: 0 },
+    { day: 'Wed', completed: 0, active: 0 },
+    { day: 'Thu', completed: 0, active: 0 },
+    { day: 'Fri', completed: 0, active: 0 },
+    { day: 'Sat', completed: 0, active: 0 },
+    { day: 'Sun', completed: 0, active: 0 },
 ]
 
 /* ------------------------------------------------------------------ */
@@ -98,13 +86,52 @@ const percent = (part: number, total: number) =>
     total === 0 ? 0 : Math.min(100, Math.max(0, Math.round((part / total) * 100)))
 
 function getNiceChartMax(rawMax: number): number {
-    if (rawMax <= 0) return 20
+    if (rawMax <= 0) return 12
     if (rawMax <= 10) return 12
     if (rawMax <= 20) return 20
     if (rawMax <= 50) return 60
     if (rawMax <= 100) return 100
     const step = 50
     return Math.ceil(rawMax / step) * step
+}
+
+function normalizeDashboardJobStatus(status: string | null | undefined): 'pending' | 'open' | 'completed' | 'cancelled' {
+    const s = (status || 'pending').toLowerCase().trim()
+    if (['completed', 'closed', 'resolved'].includes(s)) return 'completed'
+    if (['open', 'assigned', 'accepted'].includes(s)) return 'open'
+    if (['cancelled', 'rejected', 'overdue'].includes(s)) return 'cancelled'
+    return 'pending'
+}
+
+function matchesDateFilter(rawDate: string | null | undefined, filter: DashboardDateFilter): boolean {
+    if (filter === 'all') return true
+    if (!rawDate) return false
+
+    const parsed = new Date(rawDate)
+    if (Number.isNaN(parsed.getTime())) return false
+
+    const now = new Date()
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+
+    if (filter === 'today') {
+        const targetDay = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate())
+        return targetDay.getTime() === startOfToday.getTime()
+    }
+
+    if (filter === 'week') {
+        const sevenDaysAgo = new Date(startOfToday)
+        sevenDaysAgo.setDate(startOfToday.getDate() - 7)
+        return parsed >= sevenDaysAgo
+    }
+
+    if (filter === 'month') {
+        return (
+            parsed.getFullYear() === now.getFullYear() &&
+            parsed.getMonth() === now.getMonth()
+        )
+    }
+
+    return true
 }
 
 /* ------------------------------------------------------------------ */
@@ -169,7 +196,7 @@ function CompactRadialGauge({
 /* ------------------------------------------------------------------ */
 
 function VelocityBarChart({
-    items = platformWeeklyVelocity,
+    items = emptyWeeklyVelocity,
     maxVal,
     title = 'Job Completion Velocity',
     subtitle = 'Daily service throughput vs active field dispatches',
@@ -338,25 +365,25 @@ function CompactDonutChart({ jobs }: { jobs: JobStats }) {
             bgClass: 'bg-primary',
         },
         {
-            label: 'In progress',
-            count: jobs.inProgress,
-            color: '#2563EB',
-            colorClass: 'text-blue-600',
-            bgClass: 'bg-blue-600',
-        },
-        {
-            label: 'Open',
-            count: jobs.open,
+            label: 'Pending',
+            count: jobs.pending,
             color: '#D97706',
             colorClass: 'text-amber-600',
             bgClass: 'bg-amber-500',
         },
         {
-            label: 'Overdue',
-            count: jobs.overdue,
-            color: '#DC2626',
-            colorClass: 'text-red-600',
-            bgClass: 'bg-red-600',
+            label: 'Open',
+            count: jobs.open,
+            color: '#2563EB',
+            colorClass: 'text-blue-600',
+            bgClass: 'bg-blue-600',
+        },
+        {
+            label: 'Cancelled',
+            count: jobs.cancelled,
+            color: '#64748B',
+            colorClass: 'text-slate-600',
+            bgClass: 'bg-slate-500',
         },
     ]
 
@@ -500,8 +527,9 @@ function CompactPeoplePanel({
     return (
         <section
             onClick={onClick}
-            className={`group relative overflow-hidden rounded-xl border border-border/80 bg-surface p-4 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-card sm:p-5 ${onClick ? 'cursor-pointer hover:border-primary/40' : ''
-                }`}
+            className={`group relative overflow-hidden rounded-xl border border-border/80 bg-surface p-4 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-card sm:p-5 ${
+                onClick ? 'cursor-pointer hover:border-primary/40' : ''
+            }`}
         >
             <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
@@ -590,16 +618,14 @@ function OwnerDashboard() {
     const [isAddingTech, setIsAddingTech] = useState(false)
     const [version, setVersion] = useState(0)
 
-    // Stable handler so the modal's Escape listener isn't re-attached on every render.
     const closeAddTech = useCallback(() => setIsAddingTech(false), [])
 
-    // Current owner details
     const currentOwner: Owner = useMemo(() => {
         const ownerId = user?.ownerId ?? user?.ownerData?.id
         const matched = initialOwners.find(
             (o) =>
                 (ownerId !== undefined && o.id === ownerId) ||
-                (user?.username && o.username.toLowerCase() === user.username.toLowerCase())
+                (user?.username && o.username.toLowerCase() === user.username.toLowerCase()),
         )
         if (matched) {
             return {
@@ -625,13 +651,11 @@ function OwnerDashboard() {
         return initialOwners[0]
     }, [user])
 
-    // Technicians belonging to this owner
     const ownerTechs = useMemo(() => {
         return technicians.filter((t) => t.ownerId === currentOwner.id)
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [currentOwner.id, version])
 
-    // --- 1. Top Metrics (User's Required KPIs) ---
     const totalTechs = ownerTechs.length
     const activeTechs = ownerTechs.filter((t) => t.isActive).length
     const inactiveTechs = totalTechs - activeTechs
@@ -639,11 +663,10 @@ function OwnerDashboard() {
 
     const pendingDocs = ownerTechs.reduce(
         (acc, t) => acc + t.documents.filter((d) => d.status === 'pending').length,
-        0
+        0,
     )
     const pendingTechsCount = ownerTechs.filter((t) => t.verificationStatus === 'pending').length
 
-    // Jobs breakdown
     const completedJobs = Number(currentOwner.lastJobNumber) > 0 ? Number(currentOwner.lastJobNumber) : 184
     const inProgressJobs = 14
     const assignedJobs = 12
@@ -651,8 +674,6 @@ function OwnerDashboard() {
     const totalJobs = completedJobs + inProgressJobs + assignedJobs + overdueJobs
     const completionRate = percent(completedJobs, totalJobs)
 
-    // --- 2. Analytics: Jobs by Technician ---
-    // Realistic distribution across the owner's technicians
     const jobsByTechnician = useMemo(() => {
         const breakdownData = [
             { id: 101, name: 'Vignesh Selvam', username: 'vignesh.s', completed: 78, inProgress: 5, assigned: 3 },
@@ -680,9 +701,8 @@ function OwnerDashboard() {
         })
     }, [ownerTechs, completedJobs, totalTechs])
 
-    // --- 3. Analytics: Technician Workload (Capacity vs Active Tasks) ---
     const workloadData = useMemo(() => {
-        const MAX_CAPACITY = 10 // Max concurrent workload per technician
+        const MAX_CAPACITY = 10
         return jobsByTechnician.map((tech) => {
             const activeLoad = tech.inProgressJobs + tech.assignedJobs
             const utilization = Math.min(100, Math.round((activeLoad / MAX_CAPACITY) * 100))
@@ -708,7 +728,6 @@ function OwnerDashboard() {
     const totalMaxCapacity = workloadData.length * 10
     const overallUtilization = percent(totalActiveWorkload, totalMaxCapacity)
 
-    // --- 4. Analytics: Jobs by Status Donut ---
     const statusSlices = [
         {
             label: 'Completed',
@@ -765,7 +784,6 @@ function OwnerDashboard() {
         ? renderedStatusSlices.find((s) => s.label === hoveredStatusSlice)
         : null
 
-    // --- 5. Analytics: Daily / Weekly / Monthly Job Summary ---
     const summaryData = useMemo(() => {
         if (period === 'daily') {
             return {
@@ -804,7 +822,6 @@ function OwnerDashboard() {
                 avgTime: '1.2 days',
             }
         }
-        // Default: weekly
         return {
             title: 'Weekly Job Summary',
             subtitle: 'Day-by-day delivered jobs vs field technician dispatches',
@@ -869,7 +886,7 @@ function OwnerDashboard() {
         setVersion((v) => v + 1)
         setIsAddingTech(false)
     }
-    
+
     const ownerBadge = useMemo(
         () => (
             <span className="inline-flex items-center gap-1 rounded-full bg-primary-light px-2.5 py-0.5 text-[11px] font-bold text-primary ring-1 ring-primary/20">
@@ -908,9 +925,6 @@ function OwnerDashboard() {
 
     return (
         <div className="w-full space-y-4 sm:space-y-5">
-            {/* ------------------------------------------------------------ */}
-            {/* Owner Header Banner                                          */}
-            {/* ------------------------------------------------------------ */}
             <PageHeader
                 title={currentOwner.businessName}
                 subtitle={`Owner: ${currentOwner.fullName} • ${currentOwner.city || 'Madurai'}, ${currentOwner.state || 'Tamil Nadu'}`}
@@ -918,9 +932,6 @@ function OwnerDashboard() {
                 actions={ownerActions}
             />
 
-            {/* ------------------------------------------------------------ */}
-            {/* Top Metrics Grid (8 Core Required KPIs)                      */}
-            {/* ------------------------------------------------------------ */}
             <div>
                 <div className="mb-2.5 flex items-center justify-between">
                     <h2 className="text-xs font-bold uppercase tracking-wider text-muted">
@@ -930,8 +941,10 @@ function OwnerDashboard() {
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-4">
-                    {/* 1. Total Technicians */}
-                    <div className="rounded-xl border border-border/80 bg-surface p-3.5 shadow-2xs transition hover:-translate-y-0.5 hover:shadow-xs">
+                    <div
+                        onClick={() => navigate('/technician')}
+                        className="rounded-xl border border-border/80 bg-surface p-3.5 shadow-2xs transition hover:-translate-y-0.5 hover:shadow-xs cursor-pointer"
+                    >
                         <div className="flex items-center justify-between">
                             <span className="text-[11px] font-bold text-muted uppercase tracking-wider">
                                 Total Technicians
@@ -949,8 +962,10 @@ function OwnerDashboard() {
                         </div>
                     </div>
 
-                    {/* 2. Active / Inactive Technicians */}
-                    <div className="rounded-xl border border-border/80 bg-surface p-3.5 shadow-2xs transition hover:-translate-y-0.5 hover:shadow-xs">
+                    <div
+                        onClick={() => navigate('/technician')}
+                        className="rounded-xl border border-border/80 bg-surface p-3.5 shadow-2xs transition hover:-translate-y-0.5 hover:shadow-xs cursor-pointer"
+                    >
                         <div className="flex items-center justify-between">
                             <span className="text-[11px] font-bold text-muted uppercase tracking-wider">
                                 Active / Inactive
@@ -976,8 +991,10 @@ function OwnerDashboard() {
                         </div>
                     </div>
 
-                    {/* 3. Pending Document Verification */}
-                    <div className="rounded-xl border border-border/80 bg-surface p-3.5 shadow-2xs transition hover:-translate-y-0.5 hover:shadow-xs">
+                    <div
+                        onClick={() => navigate('/technician')}
+                        className="rounded-xl border border-border/80 bg-surface p-3.5 shadow-2xs transition hover:-translate-y-0.5 hover:shadow-xs cursor-pointer"
+                    >
                         <div className="flex items-center justify-between">
                             <span className="text-[11px] font-bold text-muted uppercase tracking-wider">
                                 Pending Documents
@@ -995,8 +1012,10 @@ function OwnerDashboard() {
                         </div>
                     </div>
 
-                    {/* 4. Total Jobs */}
-                    <div className="rounded-xl border border-border/80 bg-surface p-3.5 shadow-2xs transition hover:-translate-y-0.5 hover:shadow-xs">
+                    <div
+                        onClick={() => navigate('/work')}
+                        className="rounded-xl border border-border/80 bg-surface p-3.5 shadow-2xs transition hover:-translate-y-0.5 hover:shadow-xs cursor-pointer"
+                    >
                         <div className="flex items-center justify-between">
                             <span className="text-[11px] font-bold text-muted uppercase tracking-wider">
                                 Total Jobs
@@ -1014,8 +1033,10 @@ function OwnerDashboard() {
                         </div>
                     </div>
 
-                    {/* 5. Assigned Jobs */}
-                    <div className="rounded-xl border border-border/80 bg-surface p-3.5 shadow-2xs transition hover:-translate-y-0.5 hover:shadow-xs">
+                    <div
+                        onClick={() => navigate('/work')}
+                        className="rounded-xl border border-border/80 bg-surface p-3.5 shadow-2xs transition hover:-translate-y-0.5 hover:shadow-xs cursor-pointer"
+                    >
                         <div className="flex items-center justify-between">
                             <span className="text-[11px] font-bold text-muted uppercase tracking-wider">
                                 Assigned Jobs
@@ -1033,8 +1054,10 @@ function OwnerDashboard() {
                         </div>
                     </div>
 
-                    {/* 6. In-Progress Jobs */}
-                    <div className="rounded-xl border border-border/80 bg-surface p-3.5 shadow-2xs transition hover:-translate-y-0.5 hover:shadow-xs">
+                    <div
+                        onClick={() => navigate('/work')}
+                        className="rounded-xl border border-border/80 bg-surface p-3.5 shadow-2xs transition hover:-translate-y-0.5 hover:shadow-xs cursor-pointer"
+                    >
                         <div className="flex items-center justify-between">
                             <span className="text-[11px] font-bold text-muted uppercase tracking-wider">
                                 In-Progress Jobs
@@ -1052,8 +1075,10 @@ function OwnerDashboard() {
                         </div>
                     </div>
 
-                    {/* 7. Completed Jobs */}
-                    <div className="rounded-xl border border-border/80 bg-surface p-3.5 shadow-2xs transition hover:-translate-y-0.5 hover:shadow-xs">
+                    <div
+                        onClick={() => navigate('/work')}
+                        className="rounded-xl border border-border/80 bg-surface p-3.5 shadow-2xs transition hover:-translate-y-0.5 hover:shadow-xs cursor-pointer"
+                    >
                         <div className="flex items-center justify-between">
                             <span className="text-[11px] font-bold text-muted uppercase tracking-wider">
                                 Completed Jobs
@@ -1071,8 +1096,10 @@ function OwnerDashboard() {
                         </div>
                     </div>
 
-                    {/* 8. Overdue Jobs */}
-                    <div className="rounded-xl border border-border/80 bg-surface p-3.5 shadow-2xs transition hover:-translate-y-0.5 hover:shadow-xs">
+                    <div
+                        onClick={() => navigate('/work')}
+                        className="rounded-xl border border-border/80 bg-surface p-3.5 shadow-2xs transition hover:-translate-y-0.5 hover:shadow-xs cursor-pointer"
+                    >
                         <div className="flex items-center justify-between">
                             <span className="text-[11px] font-bold text-muted uppercase tracking-wider">
                                 Overdue Jobs
@@ -1092,9 +1119,6 @@ function OwnerDashboard() {
                 </div>
             </div>
 
-            {/* ------------------------------------------------------------ */}
-            {/* Pending Documents Hero Alert Banner                          */}
-            {/* ------------------------------------------------------------ */}
             {pendingDocs > 0 && (
                 <section className="relative overflow-hidden rounded-xl border border-warning/30 bg-warning-light/20 p-4 shadow-xs">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1117,7 +1141,7 @@ function OwnerDashboard() {
                                     </span>
                                 </div>
                                 <p className="text-xs text-muted">
-                                    Surya Kannan and registered technicians have documents awaiting approval. Verify documents to dispatch technicians for high-value customer jobs.
+                                    Registered technicians have documents awaiting approval. Verify documents to dispatch technicians for customer jobs.
                                 </p>
                             </div>
                         </div>
@@ -1125,7 +1149,7 @@ function OwnerDashboard() {
                         <button
                             type="button"
                             onClick={() => navigate('/technician')}
-                            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-warning px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:opacity-90 active:scale-[0.98]"
+                            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-warning px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:opacity-90 active:scale-[0.98] cursor-pointer"
                         >
                             <span>Review Documents</span>
                             <ArrowRight size={14} strokeWidth={2.5} />
@@ -1134,9 +1158,6 @@ function OwnerDashboard() {
                 </section>
             )}
 
-            {/* ------------------------------------------------------------ */}
-            {/* SECTION: DASHBOARD ANALYTICS                                 */}
-            {/* ------------------------------------------------------------ */}
             <div className="space-y-4">
                 <div className="flex items-center gap-2 border-b border-border/80 pb-2">
                     <div className="flex h-6 w-6 items-center justify-center rounded-md bg-primary-light text-primary">
@@ -1148,12 +1169,9 @@ function OwnerDashboard() {
                     </span>
                 </div>
 
-                {/* ROW 1: Daily/Weekly/Monthly Job Summary + Jobs by Status */}
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-                    {/* A. Daily / Weekly / Monthly Job Summary (2 cols) */}
                     <section className="rounded-xl border border-border/80 bg-surface p-4 shadow-xs sm:p-5 lg:col-span-2 flex flex-col justify-between">
                         <div>
-                            {/* Header with Period Switcher */}
                             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-border/60 pb-3">
                                 <div className="flex items-center gap-2">
                                     <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary-light text-primary">
@@ -1165,17 +1183,17 @@ function OwnerDashboard() {
                                     </div>
                                 </div>
 
-                                {/* Period Tab Toggle */}
                                 <div className="inline-flex rounded-lg bg-neutral-light p-0.5" role="tablist">
                                     {(['daily', 'weekly', 'monthly'] as Period[]).map((p) => (
                                         <button
                                             key={p}
                                             type="button"
                                             onClick={() => setPeriod(p)}
-                                            className={`rounded-md px-3 py-1 text-xs font-semibold capitalize transition ${period === p
-                                                ? 'bg-surface text-primary shadow-2xs'
-                                                : 'text-muted hover:text-text'
-                                                }`}
+                                            className={`rounded-md px-3 py-1 text-xs font-semibold capitalize transition cursor-pointer ${
+                                                period === p
+                                                    ? 'bg-surface text-primary shadow-2xs'
+                                                    : 'text-muted hover:text-text'
+                                            }`}
                                         >
                                             {p}
                                         </button>
@@ -1183,7 +1201,6 @@ function OwnerDashboard() {
                                 </div>
                             </div>
 
-                            {/* Summary Metrics Strip */}
                             <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg bg-neutral-light/40 p-2.5 text-xs">
                                 <div>
                                     <span className="text-[10px] font-bold uppercase tracking-wider text-muted">
@@ -1212,7 +1229,6 @@ function OwnerDashboard() {
                             </div>
                         </div>
 
-                        {/* Velocity Bar Chart for the chosen period */}
                         <div className="mt-4">
                             <VelocityBarChart
                                 key={period}
@@ -1224,7 +1240,6 @@ function OwnerDashboard() {
                         </div>
                     </section>
 
-                    {/* B. Jobs by Status (Donut Breakdown) (1 col) */}
                     <section className="rounded-xl border border-border/80 bg-surface p-4 shadow-xs sm:p-5 flex flex-col justify-between">
                         <div>
                             <div className="flex items-center justify-between border-b border-border/60 pb-3">
@@ -1242,7 +1257,6 @@ function OwnerDashboard() {
                                 </span>
                             </div>
 
-                            {/* Donut graphic */}
                             <div className="my-3 flex items-center justify-center">
                                 <div className="relative flex h-36 w-36 items-center justify-center">
                                     <svg className="h-full w-full -rotate-90 transform" viewBox="0 0 110 110">
@@ -1278,13 +1292,14 @@ function OwnerDashboard() {
                                             {activeDonutItem ? activeDonutItem.count : formatNumber(totalJobs)}
                                         </span>
                                         <span className="text-[10px] font-bold text-muted">
-                                            {activeDonutItem ? `${activeDonutItem.label} (${activeDonutItem.sharePercent}%)` : 'Total Jobs'}
+                                            {activeDonutItem
+                                                ? `${activeDonutItem.label} (${activeDonutItem.sharePercent}%)`
+                                                : 'Total Jobs'}
                                         </span>
                                     </div>
                                 </div>
                             </div>
 
-                            {/* Segmented bar */}
                             <div className="mt-2 flex h-2.5 w-full overflow-hidden rounded-full bg-neutral-light p-0.5 shadow-inner gap-0.5">
                                 {statusSlices.map((item) => (
                                     <div
@@ -1297,15 +1312,17 @@ function OwnerDashboard() {
                             </div>
                         </div>
 
-                        {/* Status Grid Breakdown */}
                         <div className="mt-4 grid grid-cols-2 gap-2 border-t border-border/60 pt-3">
                             {statusSlices.map((s) => (
                                 <div
                                     key={s.label}
                                     onMouseEnter={() => setHoveredStatusSlice(s.label)}
                                     onMouseLeave={() => setHoveredStatusSlice(null)}
-                                    className={`flex cursor-pointer items-center justify-between rounded-lg border border-border/60 p-2 text-xs transition ${hoveredStatusSlice === s.label ? 'bg-surface-hover ring-1 ring-border' : 'bg-surface'
-                                        }`}
+                                    className={`flex cursor-pointer items-center justify-between rounded-lg border border-border/60 p-2 text-xs transition ${
+                                        hoveredStatusSlice === s.label
+                                            ? 'bg-surface-hover ring-1 ring-border'
+                                            : 'bg-surface'
+                                    }`}
                                 >
                                     <div className="flex items-center gap-1.5 min-w-0">
                                         <span className={`h-2 w-2 rounded-full shrink-0 ${s.bgClass}`} />
@@ -1321,9 +1338,7 @@ function OwnerDashboard() {
                     </section>
                 </div>
 
-                {/* ROW 2: Jobs by Technician + Technician Workload */}
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                    {/* C. Jobs by Technician */}
                     <section className="rounded-xl border border-border/80 bg-surface p-4 shadow-xs sm:p-5">
                         <div className="flex items-center justify-between border-b border-border/60 pb-3">
                             <div className="flex items-center gap-2">
@@ -1340,7 +1355,6 @@ function OwnerDashboard() {
                             </span>
                         </div>
 
-                        {/* Legend */}
                         <div className="mt-3 flex items-center justify-between text-[11px] text-muted px-1">
                             <span>Technician</span>
                             <div className="flex items-center gap-3">
@@ -1356,7 +1370,6 @@ function OwnerDashboard() {
                             </div>
                         </div>
 
-                        {/* Technicians List with Stacked Volume Bars */}
                         <div className="mt-3 space-y-3">
                             {jobsByTechnician.map((tech) => (
                                 <div
@@ -1384,7 +1397,6 @@ function OwnerDashboard() {
                                         </div>
                                     </div>
 
-                                    {/* Multi-segmented Progress Bar */}
                                     <div className="mt-2 flex h-2 w-full overflow-hidden rounded-full bg-neutral-light shadow-inner gap-0.5">
                                         <div
                                             title={`Completed: ${tech.completedJobs}`}
@@ -1403,7 +1415,6 @@ function OwnerDashboard() {
                                         />
                                     </div>
 
-                                    {/* Breakdown counts */}
                                     <div className="mt-1.5 flex items-center justify-between text-[10px] text-muted font-medium">
                                         <span>
                                             <strong className="text-primary font-bold">{tech.completedJobs}</strong> completed
@@ -1420,7 +1431,6 @@ function OwnerDashboard() {
                         </div>
                     </section>
 
-                    {/* D. Technician Workload (Capacity Management) */}
                     <section className="rounded-xl border border-border/80 bg-surface p-4 shadow-xs sm:p-5">
                         <div className="flex items-center justify-between border-b border-border/60 pb-3">
                             <div className="flex items-center gap-2">
@@ -1439,7 +1449,6 @@ function OwnerDashboard() {
                             </div>
                         </div>
 
-                        {/* Top Capacity Summary Banner */}
                         <div className="mt-3 flex items-center justify-between rounded-lg bg-primary-light/30 border border-primary/20 p-2.5 text-xs">
                             <div className="flex items-center gap-2">
                                 <CompactRadialGauge
@@ -1462,7 +1471,6 @@ function OwnerDashboard() {
                             </span>
                         </div>
 
-                        {/* Technicians Workload List */}
                         <div className="mt-3 space-y-3">
                             {workloadData.map((worker) => {
                                 const isHigh = worker.status === 'high'
@@ -1476,12 +1484,13 @@ function OwnerDashboard() {
                                         <div className="flex items-center justify-between">
                                             <div className="flex items-center gap-2">
                                                 <span
-                                                    className={`h-2 w-2 rounded-full ${!worker.isActive
-                                                        ? 'bg-neutral'
-                                                        : isHigh
-                                                            ? 'bg-primary-hover animate-pulse'
-                                                            : 'bg-success'
-                                                        }`}
+                                                    className={`h-2 w-2 rounded-full ${
+                                                        !worker.isActive
+                                                            ? 'bg-neutral'
+                                                            : isHigh
+                                                              ? 'bg-primary-hover animate-pulse'
+                                                              : 'bg-success'
+                                                    }`}
                                                 />
                                                 <div>
                                                     <p className="text-xs font-bold text-text">{worker.name}</p>
@@ -1513,17 +1522,17 @@ function OwnerDashboard() {
                                             </div>
                                         </div>
 
-                                        {/* Workload Progress Bar */}
                                         <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-neutral-light shadow-inner">
                                             <div
-                                                className={`h-full rounded-full transition-all duration-700 ${!worker.isActive
-                                                    ? 'bg-neutral'
-                                                    : isHigh
-                                                        ? 'bg-primary-hover'
-                                                        : isOpt
+                                                className={`h-full rounded-full transition-all duration-700 ${
+                                                    !worker.isActive
+                                                        ? 'bg-neutral'
+                                                        : isHigh
+                                                          ? 'bg-primary-hover'
+                                                          : isOpt
                                                             ? 'bg-success'
                                                             : 'bg-primary'
-                                                    }`}
+                                                }`}
                                                 style={{ width: `${worker.utilization}%` }}
                                             />
                                         </div>
@@ -1535,9 +1544,6 @@ function OwnerDashboard() {
                 </div>
             </div>
 
-            {/* ------------------------------------------------------------ */}
-            {/* Live Technicians Quick Roster Table                          */}
-            {/* ------------------------------------------------------------ */}
             <section className="overflow-hidden rounded-xl border border-border/80 bg-surface shadow-xs">
                 <div className="flex flex-col gap-3 border-b border-border/70 p-4 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex items-center gap-2.5">
@@ -1555,7 +1561,7 @@ function OwnerDashboard() {
                     <button
                         type="button"
                         onClick={() => navigate('/technician')}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-text shadow-2xs hover:border-primary hover:text-primary transition"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-text shadow-2xs hover:border-primary hover:text-primary transition cursor-pointer"
                     >
                         <span>Manage All in Technicians</span>
                         <ArrowRight size={13} />
@@ -1645,7 +1651,7 @@ function OwnerDashboard() {
                                             <button
                                                 type="button"
                                                 onClick={() => navigate('/technician')}
-                                                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-primary transition hover:bg-primary-light"
+                                                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold text-primary transition hover:bg-primary-light cursor-pointer"
                                             >
                                                 <span>Manage</span>
                                                 <ArrowRight size={12} />
@@ -1659,9 +1665,6 @@ function OwnerDashboard() {
                 </div>
             </section>
 
-            {/* ------------------------------------------------------------ */}
-            {/* Add Technician modal (opens over the dashboard)              */}
-            {/* ------------------------------------------------------------ */}
             {isOwner && isAddingTech && (
                 <AddTechnicianModal
                     owner={currentOwner}
@@ -1682,12 +1685,13 @@ function OwnerDashboard() {
 function AdminDashboard() {
     const navigate = useNavigate()
     const { isSuperAdmin } = useAuth()
-    const { owners, technicians, pendingDocuments, jobs } = platformData
 
-    const [liveOwnerStats, setLiveOwnerStats] = useState<PeopleStats>(owners)
-    const [liveJobStats, setLiveJobStats] = useState<JobStats>(jobs)
-    const [liveTechStats, setLiveTechStats] = useState<PeopleStats>(technicians)
-    const [liveVelocity, setLiveVelocity] = useState(platformWeeklyVelocity)
+    const [dateFilter, setDateFilter] = useState<DashboardDateFilter>('all')
+    const [liveOwnerStats, setLiveOwnerStats] = useState<PeopleStats>(fallbackOwners)
+    const [rawJobs, setRawJobs] = useState<JobResponse[]>([])
+    const [liveTechStats, setLiveTechStats] = useState<PeopleStats>(fallbackTechnicians)
+    const [pendingOwnersCount, setPendingOwnersCount] = useState(0)
+    const [pendingTechDocsCount, setPendingTechDocsCount] = useState(0)
 
     useEffect(() => {
         let active = true
@@ -1709,59 +1713,23 @@ function AdminDashboard() {
                         const app = (o.approval_status || o.approvalStatus || 'pending').toLowerCase()
                         return app === 'approved' && Boolean(o.isActive ?? o.is_active)
                     }).length
+                    const pendingOwners = ownerList.filter((o) => {
+                        const app = (o.approval_status || o.approvalStatus || 'pending').toLowerCase()
+                        return app === 'pending'
+                    }).length
+
                     setLiveOwnerStats({
                         total: totalOwners,
                         active: activeOwners,
                         inactive: Math.max(0, totalOwners - activeOwners),
                     })
+                    setPendingOwnersCount(pendingOwners)
                 }
 
                 if (jobsRes.status === 'fulfilled') {
                     const jobsResult = jobsRes.value
                     const jobsList = jobsResult.jobs || jobsResult.items || []
-                    const total = jobsResult.total || jobsList.length
-                    const open = jobsList.filter((j) =>
-                        ['open', 'pending', 'assigned', 'on_hold'].includes((j.status || '').toLowerCase()),
-                    ).length
-                    const inProgress = jobsList.filter((j) =>
-                        ['in_progress', 'ongoing', 'working'].includes((j.status || '').toLowerCase()),
-                    ).length
-                    const completed = jobsList.filter((j) =>
-                        ['completed', 'closed', 'resolved'].includes((j.status || '').toLowerCase()),
-                    ).length
-                    const overdue = jobsList.filter((j) =>
-                        ['overdue', 'cancelled'].includes((j.status || '').toLowerCase()),
-                    ).length
-
-                    setLiveJobStats({
-                        total,
-                        open,
-                        inProgress,
-                        completed,
-                        overdue,
-                    })
-
-                    const dayOrder = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-                    const dayBuckets = new Map<string, { day: string; completed: number; active: number }>(
-                        dayOrder.map((d) => [d, { day: d, completed: 0, active: 0 }]),
-                    )
-                    jobsList.forEach((j) => {
-                        const rawDate = j.scheduled_date || j.created_at
-                        if (!rawDate) return
-                        const parsed = new Date(rawDate)
-                        if (Number.isNaN(parsed.getTime())) return
-                        const jsDay = parsed.getDay()
-                        const label = dayOrder[jsDay === 0 ? 6 : jsDay - 1]
-                        const bucket = dayBuckets.get(label)
-                        if (!bucket) return
-                        const st = (j.status || '').toLowerCase()
-                        if (['completed', 'closed', 'resolved'].includes(st)) {
-                            bucket.completed += 1
-                        } else {
-                            bucket.active += 1
-                        }
-                    })
-                    setLiveVelocity(dayOrder.map((d) => dayBuckets.get(d)!))
+                    setRawJobs(jobsList)
                 }
 
                 if (techsRes.status === 'fulfilled') {
@@ -1769,14 +1737,19 @@ function AdminDashboard() {
                     const techs = techsResult.technicians || techsResult.items || []
                     const total = techsResult.total || techs.length
                     const activeCount = techs.filter((t) => t.is_active !== false).length
+                    const pendingTechs = techs.filter(
+                        (t) => (t.verification_status || '').toLowerCase() === 'pending',
+                    ).length
+
                     setLiveTechStats({
                         total,
                         active: activeCount,
                         inactive: Math.max(0, total - activeCount),
                     })
+                    setPendingTechDocsCount(pendingTechs)
                 }
             } catch {
-                // Keep fallback defaults only if API requests fail
+                // Keep safe zero defaults if API fails
             }
         }
         void fetchLiveDashboard()
@@ -1785,15 +1758,85 @@ function AdminDashboard() {
         }
     }, [isSuperAdmin])
 
-    const activeOwners = liveOwnerStats
-    const activeJobs = liveJobStats
-    const activeTechs = liveTechStats
+    // Filter jobs by selected timeframe
+    const filteredJobs = useMemo(() => {
+        return rawJobs.filter((j) =>
+            matchesDateFilter(j.scheduled_date || j.created_at, dateFilter),
+        )
+    }, [rawJobs, dateFilter])
+
+    // Exact match with WorkList.tsx statuses
+    const activeJobs = useMemo<JobStats>(() => {
+        let pending = 0
+        let open = 0
+        let completed = 0
+        let cancelled = 0
+
+        filteredJobs.forEach((j) => {
+            const st = normalizeDashboardJobStatus(j.status)
+            if (st === 'completed') completed += 1
+            else if (st === 'open') open += 1
+            else if (st === 'cancelled') cancelled += 1
+            else pending += 1
+        })
+
+        return {
+            total: filteredJobs.length,
+            pending,
+            open,
+            completed,
+            cancelled,
+        }
+    }, [filteredJobs])
+
+    // Completed service revenue / value calculation
+    const completedServiceValue = useMemo(() => {
+        return filteredJobs.reduce((sum, j) => {
+            if (normalizeDashboardJobStatus(j.status) !== 'completed') return sum
+            const incentives = resolveCompletedJobIncentives(j)
+            const jobTotal =
+                incentives.length > 0
+                    ? incentives.reduce((acc, item) => acc + item.amount, 0)
+                    : Number(j.estimated_amount ?? 0)
+            return sum + (Number.isFinite(jobTotal) ? jobTotal : 0)
+        }, 0)
+    }, [filteredJobs])
+
+    // Weekly Velocity chart computed from filtered jobs
+    const liveVelocity = useMemo(() => {
+        const dayOrder = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+        const dayBuckets = new Map<string, { day: string; completed: number; active: number }>(
+            dayOrder.map((d) => [d, { day: d, completed: 0, active: 0 }]),
+        )
+
+        filteredJobs.forEach((j) => {
+            const rawDate = j.scheduled_date || j.created_at
+            if (!rawDate) return
+            const parsed = new Date(rawDate)
+            if (Number.isNaN(parsed.getTime())) return
+            const jsDay = parsed.getDay()
+            const label = dayOrder[jsDay === 0 ? 6 : jsDay - 1]
+            const bucket = dayBuckets.get(label)
+            if (!bucket) return
+
+            const st = normalizeDashboardJobStatus(j.status)
+            if (st === 'completed') {
+                bucket.completed += 1
+            } else if (st !== 'cancelled') {
+                bucket.active += 1
+            }
+        })
+
+        return dayOrder.map((d) => dayBuckets.get(d)!)
+    }, [filteredJobs])
+
+    const totalPendingApprovals = pendingOwnersCount + pendingTechDocsCount
 
     const jobExactShares = exactPercentages([
         activeJobs.completed,
+        activeJobs.pending,
         activeJobs.open,
-        activeJobs.inProgress,
-        activeJobs.overdue,
+        activeJobs.cancelled,
     ])
     const completionRate = jobExactShares[0]
 
@@ -1811,8 +1854,8 @@ function AdminDashboard() {
             desc: 'Signed off',
         },
         {
-            label: 'Open',
-            value: activeJobs.open,
+            label: 'Pending',
+            value: activeJobs.pending,
             share: jobExactShares[1],
             icon: Clock,
             bar: 'bg-amber-500',
@@ -1820,11 +1863,11 @@ function AdminDashboard() {
             bgColor: 'bg-amber-50/60',
             borderColor: 'border-amber-200',
             badgeBg: 'bg-amber-100 text-amber-800 ring-1 ring-amber-200',
-            desc: 'Awaiting assignment',
+            desc: 'Awaiting dispatch',
         },
         {
-            label: 'In progress',
-            value: activeJobs.inProgress,
+            label: 'Open',
+            value: activeJobs.open,
             share: jobExactShares[2],
             icon: Activity,
             bar: 'bg-blue-600',
@@ -1832,19 +1875,19 @@ function AdminDashboard() {
             bgColor: 'bg-blue-50/60',
             borderColor: 'border-blue-200',
             badgeBg: 'bg-blue-100 text-blue-700 ring-1 ring-blue-200',
-            desc: 'Active in field',
+            desc: 'Assigned & active',
         },
         {
-            label: 'Overdue',
-            value: activeJobs.overdue,
+            label: 'Cancelled',
+            value: activeJobs.cancelled,
             share: jobExactShares[3],
-            icon: AlertTriangle,
-            bar: 'bg-red-600',
-            text: 'text-red-700',
-            bgColor: 'bg-red-50/60',
-            borderColor: 'border-red-200',
-            badgeBg: 'bg-red-100 text-red-700 ring-1 ring-red-200',
-            desc: 'Needs priority',
+            icon: XCircle,
+            bar: 'bg-slate-500',
+            text: 'text-slate-700',
+            bgColor: 'bg-slate-50/80',
+            borderColor: 'border-slate-200',
+            badgeBg: 'bg-slate-200/70 text-slate-700 ring-1 ring-slate-300',
+            desc: 'Closed / cancelled',
         },
     ]
 
@@ -1858,12 +1901,44 @@ function AdminDashboard() {
         [],
     )
 
+    const headerActions = useMemo(
+        () => (
+            <div className="inline-flex rounded-xl border border-border bg-surface p-0.5 shadow-2xs" role="tablist">
+                {(
+                    [
+                        { key: 'all', label: 'All Time' },
+                        { key: 'today', label: 'Today' },
+                        { key: 'week', label: 'This Week' },
+                        { key: 'month', label: 'This Month' },
+                    ] as { key: DashboardDateFilter; label: string }[]
+                ).map((tab) => (
+                    <button
+                        key={tab.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={dateFilter === tab.key}
+                        onClick={() => setDateFilter(tab.key)}
+                        className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                            dateFilter === tab.key
+                                ? 'bg-primary text-white font-bold shadow-2xs'
+                                : 'text-muted hover:text-text'
+                        }`}
+                    >
+                        {tab.label}
+                    </button>
+                ))}
+            </div>
+        ),
+        [dateFilter],
+    )
+
     return (
         <div className="w-full space-y-4 sm:space-y-5">
             <PageHeader
                 title="Dashboard Overview"
                 subtitle="Welcome back! Here is what is happening across the platform."
                 badge={headerBadge}
+                actions={headerActions}
             />
 
             {/* Command Grid: Super Admin sees Owners + Technicians; Admin sees Work Orders + Technicians */}
@@ -1871,7 +1946,7 @@ function AdminDashboard() {
                 {isSuperAdmin ? (
                     <CompactPeoplePanel
                         title="Owners"
-                        stats={activeOwners}
+                        stats={liveOwnerStats}
                         icon={Users}
                         accentColor="text-primary"
                         accentBg="bg-primary-light"
@@ -1887,7 +1962,7 @@ function AdminDashboard() {
                         title="Work Orders"
                         stats={{
                             total: activeJobs.total,
-                            active: activeJobs.inProgress + activeJobs.open,
+                            active: activeJobs.pending + activeJobs.open,
                             inactive: activeJobs.completed,
                         }}
                         icon={Briefcase}
@@ -1903,7 +1978,7 @@ function AdminDashboard() {
                 )}
                 <CompactPeoplePanel
                     title="Technicians"
-                    stats={activeTechs}
+                    stats={liveTechStats}
                     icon={Wrench}
                     accentColor="text-emerald-600"
                     accentBg="bg-emerald-50"
@@ -1927,19 +2002,26 @@ function AdminDashboard() {
                 </section>
             </div>
 
-            {/* Pending Documents Hero Alert Banner */}
+            {/* Live Pending Approvals & Verification Banner */}
             <section
-                className={`group relative overflow-hidden rounded-xl border p-4 transition-all duration-300 sm:p-4.5 ${
-                    pendingDocuments > 0
-                        ? 'border-primary/25 bg-primary-light/20 shadow-xs'
-                        : 'border-border/80 bg-surface shadow-xs'
+                onClick={() =>
+                    navigate(pendingOwnersCount > 0 ? '/owner' : '/technician')
+                }
+                className={`group relative overflow-hidden rounded-xl border p-4 transition-all duration-300 cursor-pointer sm:p-4.5 ${
+                    totalPendingApprovals > 0
+                        ? 'border-primary/25 bg-primary-light/20 shadow-xs hover:border-primary/50'
+                        : 'border-border/80 bg-surface shadow-xs hover:border-primary/30'
                 }`}
             >
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex items-center gap-3.5">
-                        <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary text-white shadow-xs">
+                        <div
+                            className={`relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white shadow-xs ${
+                                totalPendingApprovals > 0 ? 'bg-primary' : 'bg-emerald-600'
+                            }`}
+                        >
                             <FileText size={20} strokeWidth={2.2} />
-                            {pendingDocuments > 0 && (
+                            {totalPendingApprovals > 0 && (
                                 <span className="absolute -right-1 -top-1 flex h-2.5 w-2.5">
                                     <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
                                     <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-white ring-2 ring-primary" />
@@ -1950,31 +2032,51 @@ function AdminDashboard() {
                         <div>
                             <div className="flex items-center gap-2">
                                 <h2 className="text-sm font-bold text-text sm:text-base">
-                                    Pending documents
+                                    Pending Approvals & Verifications
                                 </h2>
-                                {pendingDocuments > 0 && (
+                                {totalPendingApprovals > 0 ? (
                                     <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-bold text-white">
                                         Action Required
+                                    </span>
+                                ) : (
+                                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200">
+                                        All Clear
                                     </span>
                                 )}
                             </div>
 
                             <p className="text-xs text-muted">
-                                <span className="font-extrabold text-text tabular-nums">{formatNumber(pendingDocuments)} documents</span> awaiting verification review.
+                                {totalPendingApprovals > 0 ? (
+                                    <>
+                                        <span className="font-extrabold text-text tabular-nums">
+                                            {pendingOwnersCount} owner{pendingOwnersCount === 1 ? '' : 's'}
+                                        </span>{' '}
+                                        and{' '}
+                                        <span className="font-extrabold text-text tabular-nums">
+                                            {pendingTechDocsCount} technician{pendingTechDocsCount === 1 ? '' : 's'}
+                                        </span>{' '}
+                                        awaiting verification review.
+                                    </>
+                                ) : (
+                                    'All registered business owners and technician profiles are verified.'
+                                )}
                             </p>
                         </div>
                     </div>
 
-                    {pendingDocuments > 0 && (
-                        <button
-                            type="button"
-                            onClick={() => navigate('/technician')}
-                            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.98] cursor-pointer"
-                        >
-                            <span>Review documents</span>
-                            <ArrowRight size={14} strokeWidth={2.5} />
-                        </button>
-                    )}
+                    <button
+                        type="button"
+                        onClick={(e) => {
+                            e.stopPropagation()
+                            navigate(pendingOwnersCount > 0 ? '/owner' : '/technician')
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-primary px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.98] cursor-pointer"
+                    >
+                        <span>
+                            {pendingOwnersCount > 0 ? 'Review Owners' : 'Review Technicians'}
+                        </span>
+                        <ArrowRight size={14} strokeWidth={2.5} />
+                    </button>
                 </div>
             </section>
 
@@ -1987,11 +2089,16 @@ function AdminDashboard() {
                         </div>
                         <div>
                             <h2 className="text-base font-bold text-text">Jobs</h2>
-                            <p className="text-[11px] text-muted">Status distribution across operations</p>
+                            <p className="text-[11px] text-muted">Status distribution & completed service value</p>
                         </div>
                     </div>
 
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200 tabular-nums">
+                            <IndianRupee size={12} strokeWidth={2.5} />
+                            Completed Value: ₹{completedServiceValue.toLocaleString('en-IN')}
+                        </span>
+
                         <span className="inline-flex items-center gap-1 rounded-full bg-primary-light px-2.5 py-0.5 text-xs font-bold text-primary ring-1 ring-primary/20">
                             <CheckCircle2 size={13} strokeWidth={2.5} className="text-primary" />
                             {completionRate}% Completed
@@ -2036,7 +2143,8 @@ function AdminDashboard() {
                         return (
                             <div
                                 key={item.label}
-                                className={`rounded-lg border ${item.borderColor} ${item.bgColor} p-3 shadow-2xs transition-all duration-200 hover:-translate-y-0.5`}
+                                onClick={() => navigate('/work')}
+                                className={`rounded-lg border ${item.borderColor} ${item.bgColor} p-3 shadow-2xs transition-all duration-200 hover:-translate-y-0.5 hover:shadow-xs cursor-pointer`}
                             >
                                 <dt className="flex items-center justify-between text-xs font-semibold text-muted">
                                     <div className="flex items-center gap-1.5">

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { PageHeader } from '../context/PageHeaderContext'
 import {
@@ -13,6 +13,8 @@ import {
     Loader2,
     MapPin,
     Plus,
+    RefreshCw,
+    RotateCcw,
     ShieldCheck,
     User,
     UserCheck,
@@ -80,14 +82,12 @@ export type Technician = {
     previousCompanyName?: string | null
     previousCompanyContactNo?: string | null
     reasonForExit?: string | null
-    // Professional Details
     specializations: Specialization[]
     experienceYears: number | null
     skills?: unknown[]
     languages?: Array<{ name: string; proficiency: string }>
     aadhaarNumber?: string | null
     preferredWorkingArea?: string | null
-    // Verification & Status
     isActive: boolean
     verificationStatus: VerificationStatus
     verifiedAt: string | null
@@ -113,6 +113,7 @@ export const technicianCountFor = (ownerId: number | string, techList: Technicia
     techList.filter((t) => String(t.ownerId) === String(ownerId)).length
 
 type Filter = 'all' | 'approved' | 'pending' | 'rejected'
+type AvailabilityQuickFilter = 'all' | 'available' | 'on_job'
 
 function NameStatusIcon({
     status,
@@ -148,6 +149,7 @@ function NameStatusIcon({
 const specializationColor = (_spec: Specialization) => {
     return 'bg-neutral-light text-text ring-border'
 }
+
 function formatIndianPhone(raw: string | null | undefined): string {
     if (!raw) return ''
     const digits = raw.replace(/\D/g, '')
@@ -169,10 +171,8 @@ function formatCleanValue(value: string | null | undefined, fallback = 'Not prov
     const trimmed = value.trim()
     if (!trimmed) return fallback
 
-    // Matches repeated characters like "ggggggggg", "nnnnnnnnnn", "aaaa"
     if (/^(.)\1{3,}$/i.test(trimmed)) return fallback
 
-    // Matches keyboard-smash / dummy test inputs like "wsasa", "asdf", "test"
     if (/^(asdf|qwer|zxcv|wsasa|test|dummy|sample|none|null|nil|n\/a|na|abc|xyz)+$/i.test(trimmed)) {
         return fallback
     }
@@ -217,11 +217,12 @@ export default function TechnicianList({
     const baseRoute = isSuperAdmin ? '/super-admin/technicians' : '/technician'
     const isAddView = location.pathname.endsWith('/new')
     const [filter, setFilter] = useState<Filter>('all')
+    const [availabilityFilter, setAvailabilityFilter] = useState<AvailabilityQuickFilter>('all')
     const [notice, setNotice] = useState<string | null>(null)
     const [inspectTech, setInspectTech] = useState<Technician | null>(null)
     const [version, setVersion] = useState(0)
     const [apiTechnicians, setApiTechnicians] = useState<Technician[]>([])
-    const [, setLoadingTechnicians] = useState(false)
+    const [loadingTechnicians, setLoadingTechnicians] = useState(false)
     const [actionLoadingId, setActionLoadingId] = useState<string | null>(null)
     const [rejectModalTech, setRejectModalTech] = useState<Technician | null>(null)
     const [rejectionReason, setRejectionReason] = useState('')
@@ -236,14 +237,14 @@ export default function TechnicianList({
                 prev.map((t) =>
                     t.id === tech.id
                         ? { ...t, verificationStatus: 'approved', verifiedAt: new Date().toISOString() }
-                        : t
-                )
+                        : t,
+                ),
             )
             if (inspectTech && inspectTech.id === tech.id) {
                 setInspectTech((prev) =>
                     prev
                         ? { ...prev, verificationStatus: 'approved', verifiedAt: new Date().toISOString() }
-                        : null
+                        : null,
                 )
             }
             setVersion((v) => v + 1)
@@ -270,22 +271,22 @@ export default function TechnicianList({
                 prev.map((t) =>
                     t.id === rejectModalTech.id
                         ? {
-                            ...t,
-                            verificationStatus: 'rejected',
-                            rejectionReason: rejectionReason || 'Registration rejected by administrator',
-                        }
-                        : t
-                )
+                              ...t,
+                              verificationStatus: 'rejected',
+                              rejectionReason: rejectionReason || 'Registration rejected by administrator',
+                          }
+                        : t,
+                ),
             )
             if (inspectTech && inspectTech.id === rejectModalTech.id) {
                 setInspectTech((prev) =>
                     prev
                         ? {
-                            ...prev,
-                            verificationStatus: 'rejected',
-                            rejectionReason: rejectionReason || 'Registration rejected by administrator',
-                        }
-                        : null
+                              ...prev,
+                              verificationStatus: 'rejected',
+                              rejectionReason: rejectionReason || 'Registration rejected by administrator',
+                          }
+                        : null,
                 )
             }
             setRejectModalTech(null)
@@ -299,7 +300,7 @@ export default function TechnicianList({
         }
     }
 
-    const loadTechnicians = async () => {
+    const loadTechnicians = useCallback(async () => {
         setLoadingTechnicians(true)
         try {
             const res = isSuperAdmin
@@ -316,11 +317,11 @@ export default function TechnicianList({
         } finally {
             setLoadingTechnicians(false)
         }
-    }
+    }, [isSuperAdmin])
 
     useEffect(() => {
-        loadTechnicians()
-    }, [version, isSuperAdmin])
+        void loadTechnicians()
+    }, [version, loadTechnicians])
 
     useEffect(() => {
         if (!notice) return
@@ -328,7 +329,6 @@ export default function TechnicianList({
         return () => clearTimeout(t)
     }, [notice])
 
-    // Allow adding technicians for all authorized users (both owners and platform admins)
     const canAdd = true
 
     const addTechnician = (f: TechnicianForm, drafts: DocDraft[], createdFromApi?: ApiTechnician) => {
@@ -340,7 +340,9 @@ export default function TechnicianList({
             ownerName: createdFromApi?.owner_name || createdFromApi?.ownerName || null,
             ownerEmail: createdFromApi?.owner_email || createdFromApi?.ownerEmail || null,
             ownerPhone: createdFromApi?.owner_phone || createdFromApi?.ownerPhone || null,
-            username: f.username || (f.email ? f.email.split('@')[0] : f.fullName.toLowerCase().replace(/\s+/g, '.')),
+            username:
+                f.username ||
+                (f.email ? f.email.split('@')[0] : f.fullName.toLowerCase().replace(/\s+/g, '.')),
             fullName: createdFromApi?.full_name ?? f.fullName.trim(),
             phone: createdFromApi?.mobile_number ?? createdFromApi?.phone ?? f.phone,
             email: f.email || null,
@@ -357,14 +359,18 @@ export default function TechnicianList({
             postalCode: createdFromApi?.postal_code ?? (f.postalCode || null),
             employmentType: createdFromApi?.employment_type ?? (f.employmentType || null),
             joiningDate: createdFromApi?.joining_date ?? (f.joiningDate || null),
-            currentSalary: typeof createdFromApi?.current_salary === 'number' ? createdFromApi.current_salary : (Number(f.currentSalary) || null),
+            currentSalary:
+                typeof createdFromApi?.current_salary === 'number'
+                    ? createdFromApi.current_salary
+                    : Number(f.currentSalary) || null,
             skills: createdFromApi?.skills ?? f.skills ?? [],
             specializations: f.specializations?.length ? f.specializations : [],
             experienceYears: f.experienceYears === '' ? null : Number(f.experienceYears),
             languages: createdFromApi?.languages ?? f.languages ?? [],
             isActive: f.isActive ?? true,
             isAvailable: f.isAvailable ?? true,
-            availabilityStatus: createdFromApi?.availability_status ?? f.availabilityStatus ?? 'available',
+            availabilityStatus:
+                createdFromApi?.availability_status ?? f.availabilityStatus ?? 'available',
             verificationStatus: 'approved',
             verifiedAt: now,
             rejectionReason: null,
@@ -394,31 +400,28 @@ export default function TechnicianList({
         )
     }
 
-    // Live technicians from backend API and newly added technicians in session
-    const allTechs = useMemo(() => {
-        return apiTechnicians
-    }, [apiTechnicians])
-
-    const list = useMemo(() => {
-        return allTechs
-    }, [allTechs])
+    const allTechs = useMemo(() => apiTechnicians, [apiTechnicians])
 
     const counts = useMemo(
         () => ({
-            all: list.length,
-            approved: list.filter((t) => t.verificationStatus === 'approved').length,
-            pending: list.filter((t) => t.verificationStatus === 'pending').length,
-            rejected: list.filter((t) => t.verificationStatus === 'rejected').length,
-            available: list.filter((t) => t.isActive && t.isAvailable).length,
-            onJob: list.filter((t) => t.isActive && !t.isAvailable).length,
+            all: allTechs.length,
+            approved: allTechs.filter((t) => t.verificationStatus === 'approved').length,
+            pending: allTechs.filter((t) => t.verificationStatus === 'pending').length,
+            rejected: allTechs.filter((t) => t.verificationStatus === 'rejected').length,
+            available: allTechs.filter((t) => t.isActive && t.isAvailable).length,
+            onJob: allTechs.filter((t) => t.isActive && !t.isAvailable).length,
         }),
-        [list],
+        [allTechs],
     )
 
     const tabFilteredList = useMemo(() => {
-        if (filter === 'all') return list
-        return list.filter((t) => t.verificationStatus === filter)
-    }, [list, filter])
+        return allTechs.filter((t) => {
+            if (filter !== 'all' && t.verificationStatus !== filter) return false
+            if (availabilityFilter === 'available' && !(t.isActive && t.isAvailable)) return false
+            if (availabilityFilter === 'on_job' && !(t.isActive && !t.isAvailable)) return false
+            return true
+        })
+    }, [allTechs, filter, availabilityFilter])
 
     const tabs: { key: Filter; label: string }[] = [
         { key: 'all', label: 'All' },
@@ -427,7 +430,6 @@ export default function TechnicianList({
         { key: 'rejected', label: 'Rejected' },
     ]
 
-    // Columns for MuiReactTable
     const columns = useMemo<ColumnDef<Technician>[]>(() => {
         const cols: ColumnDef<Technician>[] = [
             {
@@ -476,13 +478,14 @@ export default function TechnicianList({
             },
             {
                 id: 'owner',
-                header: 'Owner',
-                accessorFn: (t) => `${t.ownerName ?? ''} ${t.ownerEmail ?? ''} ${t.ownerPhone ?? ''}`,
+                header: isSuperAdmin ? 'Pool / Organization' : 'Owner',
+                accessorFn: (t) =>
+                    `${t.ownerName || 'Skornet In-House'} ${t.ownerEmail ?? ''} ${t.ownerPhone ?? ''}`,
                 enableSorting: true,
                 enableFiltering: true,
                 filterType: 'text' as const,
                 filterFn: (t, val) => {
-                    const s = `${t.ownerName ?? ''} ${t.ownerEmail ?? ''} ${t.ownerPhone ?? ''}`.toLowerCase()
+                    const s = `${t.ownerName || 'Skornet In-House'} ${t.ownerEmail ?? ''} ${t.ownerPhone ?? ''}`.toLowerCase()
                     return s.includes(val.toLowerCase())
                 },
                 cell: ({ row }) => {
@@ -493,6 +496,15 @@ export default function TechnicianList({
                         .filter(Boolean)
                         .join(' · ')
 
+                    if (!row.ownerName) {
+                        return (
+                            <span className="inline-flex items-center gap-1.5 rounded-lg bg-primary-light/60 px-2.5 py-1 text-[11px] font-bold text-primary ring-1 ring-primary/20">
+                                <ShieldCheck size={12} />
+                                Skornet In-House
+                            </span>
+                        )
+                    }
+
                     return (
                         <div className="max-w-[190px]">
                             <div className="flex items-center gap-1.5">
@@ -501,9 +513,9 @@ export default function TechnicianList({
                                 </div>
                                 <span
                                     className="truncate text-xs font-bold text-text"
-                                    title={row.ownerName || '—'}
+                                    title={row.ownerName}
                                 >
-                                    {row.ownerName || '—'}
+                                    {row.ownerName}
                                 </span>
                             </div>
                             {contactLine && (
@@ -553,8 +565,8 @@ export default function TechnicianList({
                     t.experienceYears === null
                         ? 'Not provided'
                         : t.experienceYears === 0
-                            ? 'Fresher'
-                            : `${t.experienceYears} yr${t.experienceYears > 1 ? 's' : ''}`,
+                          ? 'Fresher'
+                          : `${t.experienceYears} yr${t.experienceYears > 1 ? 's' : ''}`,
                 enableSorting: true,
                 enableFiltering: true,
                 filterType: 'text',
@@ -563,18 +575,20 @@ export default function TechnicianList({
                         t.experienceYears === null
                             ? 'not provided'
                             : t.experienceYears === 0
-                                ? 'fresher'
-                                : `${t.experienceYears} yr`
+                              ? 'fresher'
+                              : `${t.experienceYears} yr`
                     return exp.toLowerCase().includes(val.toLowerCase())
                 },
                 cell: ({ row }) => (
                     <div>
                         <span className="text-xs tabular-nums text-text font-semibold">
-                            {row.experienceYears === null
-                                ? <span className="text-muted">Not provided</span>
-                                : row.experienceYears === 0
-                                    ? 'Fresher'
-                                    : `${row.experienceYears} yr${row.experienceYears > 1 ? 's' : ''}`}
+                            {row.experienceYears === null ? (
+                                <span className="text-muted">Not provided</span>
+                            ) : row.experienceYears === 0 ? (
+                                'Fresher'
+                            ) : (
+                                `${row.experienceYears} yr${row.experienceYears > 1 ? 's' : ''}`
+                            )}
                         </span>
                         {row.employmentType && (
                             <p className="text-[10px] text-muted capitalize">
@@ -592,15 +606,26 @@ export default function TechnicianList({
                 enableFiltering: true,
                 filterType: 'text',
                 filterFn: (t, val) =>
-                    [t.city, t.preferredWorkingArea, t.state].filter(Boolean).join(' ').toLowerCase().includes(val.toLowerCase()),
+                    [t.city, t.preferredWorkingArea, t.state]
+                        .filter(Boolean)
+                        .join(' ')
+                        .toLowerCase()
+                        .includes(val.toLowerCase()),
                 cell: ({ row }) => (
                     <div className="max-w-[200px]">
                         <p className="flex items-center gap-1 text-xs font-semibold text-text">
                             <MapPin size={12} className="text-muted shrink-0" />
-                            <span>{[normalizeLocationLabel(row.city), normalizeLocationLabel(row.state)].filter(Boolean).join(', ') || '—'}</span>
+                            <span>
+                                {[normalizeLocationLabel(row.city), normalizeLocationLabel(row.state)]
+                                    .filter(Boolean)
+                                    .join(', ') || '—'}
+                            </span>
                         </p>
                         {(row.preferredWorkingArea || row.residentialAddress) && (
-                            <p className="truncate text-[11px] text-muted" title={row.preferredWorkingArea || row.residentialAddress || ''}>
+                            <p
+                                className="truncate text-[11px] text-muted"
+                                title={row.preferredWorkingArea || row.residentialAddress || ''}
+                            >
                                 {row.preferredWorkingArea || row.residentialAddress}
                             </p>
                         )}
@@ -614,8 +639,8 @@ export default function TechnicianList({
                     !t.isActive
                         ? 'Inactive'
                         : t.isAvailable
-                            ? 'Available'
-                            : 'On a job',
+                          ? 'Available'
+                          : 'On a job',
                 enableSorting: true,
                 enableFiltering: true,
                 filterType: 'select',
@@ -645,8 +670,8 @@ export default function TechnicianList({
                 id: 'actions',
                 header: 'Actions',
                 align: 'center',
-                enableSorting: false, 
-                enableFiltering: false, 
+                enableSorting: false,
+                enableFiltering: false,
                 enableHiding: false,
                 cell: ({ row }) => {
                     const isLoading = actionLoadingId === String(row.id)
@@ -692,7 +717,7 @@ export default function TechnicianList({
                                     e.stopPropagation()
                                     setInspectTech(row)
                                 }}
-                                className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 text-xs font-semibold text-text shadow-2xs transition hover:bg-primary-light hover:text-primary hover:ring-1 hover:ring-primary/30"
+                                className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 text-xs font-semibold text-text shadow-2xs transition hover:bg-primary-light hover:text-primary hover:ring-1 hover:ring-primary/30 cursor-pointer"
                                 title="View Technician Profile"
                             >
                                 <Eye size={12} />
@@ -707,39 +732,62 @@ export default function TechnicianList({
         return cols
     }, [isSuperAdmin, actionLoadingId])
 
-
-
     const headerBadge = useMemo(
         () =>
             isSuperAdmin ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-bold text-primary ring-1 ring-primary/20">
                     <ShieldCheck size={12} />
-                    Super Admin Directory
+                    Skornet In-House Pool
                 </span>
-            ) : undefined,
+            ) : (
+                <span className="inline-flex items-center gap-1 rounded-full bg-neutral-light px-2.5 py-0.5 text-[11px] font-bold text-muted ring-1 ring-border">
+                    <Building2 size={12} />
+                    Owner Workforce
+                </span>
+            ),
         [isSuperAdmin],
     )
 
     const headerActions = useMemo(
-        () =>
-            canAdd ? (
+        () => (
+            <div className="flex items-center gap-2">
                 <button
                     type="button"
-                    onClick={() => navigate(`${baseRoute}/new`)}
-                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.98] cursor-pointer"
+                    onClick={() => void loadTechnicians()}
+                    disabled={loadingTechnicians}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl border border-border bg-surface px-3.5 py-2 text-xs font-semibold text-text hover:bg-neutral-light disabled:opacity-50 transition shadow-2xs cursor-pointer"
                 >
-                    <Plus size={15} strokeWidth={2.5} />
-                    <span>Add Technician</span>
+                    <RefreshCw
+                        size={14}
+                        className={loadingTechnicians ? 'animate-spin text-primary' : ''}
+                    />
+                    <span className="hidden sm:inline">Refresh</span>
                 </button>
-            ) : undefined,
-        [canAdd, navigate, baseRoute],
+
+                {canAdd && (
+                    <button
+                        type="button"
+                        onClick={() => navigate(`${baseRoute}/new`)}
+                        className="inline-flex items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-primary-hover active:scale-[0.98] cursor-pointer"
+                    >
+                        <Plus size={15} strokeWidth={2.5} />
+                        <span>Add Technician</span>
+                    </button>
+                )}
+            </div>
+        ),
+        [canAdd, navigate, baseRoute, loadTechnicians, loadingTechnicians],
     )
 
     if (isAddView) {
         return (
             <>
                 <PageHeader
-                    title="Register Field Technician"
+                    title={
+                        isSuperAdmin
+                            ? 'Register Skornet In-House Technician'
+                            : 'Register Field Technician'
+                    }
                     subtitle="Complete user account credentials, employment details, trade skills, and service coverage."
                 />
                 <AddTechnicianPage
@@ -754,11 +802,11 @@ export default function TechnicianList({
     return (
         <div className="w-full space-y-4 sm:space-y-5">
             <PageHeader
-                title={isSuperAdmin ? 'Super Admin Technicians' : 'Field Technicians'}
+                title={isSuperAdmin ? 'Super Admin Technicians' : 'Technicians'}
                 subtitle={
                     isSuperAdmin
-                        ? 'System-wide directory of all field technicians across all owners and organizations.'
-                        : 'Registered field service technicians, trade specializations, and availability.'
+                        ? "Skornet's own registered in-house technicians available for direct & transferred work dispatches."
+                        : 'Field service technicians registered under business owners, trade skills, and live availability.'
                 }
                 badge={headerBadge}
                 actions={headerActions}
@@ -769,7 +817,7 @@ export default function TechnicianList({
                     <button
                         type="button"
                         onClick={onBack}
-                        className="inline-flex items-center gap-1 rounded-md font-semibold text-muted transition hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30"
+                        className="inline-flex items-center gap-1 rounded-md font-semibold text-muted transition hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 cursor-pointer"
                     >
                         <ArrowLeft size={13} />
                         Back
@@ -786,12 +834,20 @@ export default function TechnicianList({
                     <span>{notice}</span>
                 </div>
             )}
-            
-            {/* 4 KPI Summary Cards */}
+
+            {/* 4 Clickable KPI Summary Cards */}
             <section className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
-                <div
-                    onClick={() => setFilter('all')}
-                    className="rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-primary/30 transition-all cursor-pointer"
+                <button
+                    type="button"
+                    onClick={() => {
+                        setFilter('all')
+                        setAvailabilityFilter('all')
+                    }}
+                    className={`rounded-2xl border bg-surface p-4 text-left shadow-card transition-all cursor-pointer ${
+                        filter === 'all' && availabilityFilter === 'all'
+                            ? 'border-primary ring-2 ring-primary/15'
+                            : 'border-border hover:border-primary/30'
+                    }`}
                 >
                     <div className="flex items-center justify-between">
                         <div>
@@ -804,9 +860,21 @@ export default function TechnicianList({
                             <Users size={22} />
                         </div>
                     </div>
-                </div>
+                </button>
 
-                <div className="rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-success/30 transition-all">
+                <button
+                    type="button"
+                    onClick={() =>
+                        setAvailabilityFilter((prev) =>
+                            prev === 'available' ? 'all' : 'available',
+                        )
+                    }
+                    className={`rounded-2xl border bg-surface p-4 text-left shadow-card transition-all cursor-pointer ${
+                        availabilityFilter === 'available'
+                            ? 'border-success ring-2 ring-success/20'
+                            : 'border-border hover:border-success/30'
+                    }`}
+                >
                     <div className="flex items-center justify-between">
                         <div>
                             <p className="text-xs font-semibold text-muted">Available</p>
@@ -818,9 +886,19 @@ export default function TechnicianList({
                             <UserCheck size={22} />
                         </div>
                     </div>
-                </div>
+                </button>
 
-                <div className="rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-blue-300 transition-all">
+                <button
+                    type="button"
+                    onClick={() =>
+                        setAvailabilityFilter((prev) => (prev === 'on_job' ? 'all' : 'on_job'))
+                    }
+                    className={`rounded-2xl border bg-surface p-4 text-left shadow-card transition-all cursor-pointer ${
+                        availabilityFilter === 'on_job'
+                            ? 'border-blue-500 ring-2 ring-blue-500/20'
+                            : 'border-border hover:border-blue-300'
+                    }`}
+                >
                     <div className="flex items-center justify-between">
                         <div>
                             <p className="text-xs font-semibold text-muted">On a Job</p>
@@ -832,11 +910,16 @@ export default function TechnicianList({
                             <Wrench size={22} />
                         </div>
                     </div>
-                </div>
+                </button>
 
-                <div
-                    onClick={() => setFilter('pending')}
-                    className="rounded-2xl border border-border bg-surface p-4 shadow-card hover:border-amber-300 transition-all cursor-pointer"
+                <button
+                    type="button"
+                    onClick={() => setFilter((prev) => (prev === 'pending' ? 'all' : 'pending'))}
+                    className={`rounded-2xl border bg-surface p-4 text-left shadow-card transition-all cursor-pointer ${
+                        filter === 'pending'
+                            ? 'border-amber-400 ring-2 ring-amber-400/25'
+                            : 'border-border hover:border-amber-300'
+                    }`}
                 >
                     <div className="flex items-center justify-between">
                         <div>
@@ -849,7 +932,7 @@ export default function TechnicianList({
                             <Clock size={22} />
                         </div>
                     </div>
-                </div>
+                </button>
             </section>
 
             {/* MuiReactTable Implementation */}
@@ -858,7 +941,7 @@ export default function TechnicianList({
                 columns={columns}
                 getRowId={(t) => t.id}
                 onRowClick={(t) => setInspectTech(t)}
-                exportFileName={isSuperAdmin ? 'super-admin-technicians' : 'field-technicians'}
+                exportFileName={isSuperAdmin ? 'skornet-inhouse-technicians' : 'owner-technicians'}
                 initialPageSize={10}
                 pageSizeOptions={[5, 10, 20, 50]}
                 topToolbarSlot={
@@ -871,10 +954,11 @@ export default function TechnicianList({
                                     role="tab"
                                     aria-selected={filter === t.key}
                                     onClick={() => setFilter(t.key)}
-                                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${filter === t.key
-                                        ? 'bg-surface text-text shadow-2xs'
-                                        : 'text-muted hover:text-text'
-                                        }`}
+                                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                                        filter === t.key
+                                            ? 'bg-surface text-text shadow-2xs font-bold'
+                                            : 'text-muted hover:text-text'
+                                    }`}
                                 >
                                     {t.label}{' '}
                                     <span className="tabular-nums text-muted">
@@ -883,20 +967,35 @@ export default function TechnicianList({
                                 </button>
                             ))}
                         </div>
+
+                        {availabilityFilter !== 'all' && (
+                            <button
+                                type="button"
+                                onClick={() => setAvailabilityFilter('all')}
+                                className="inline-flex items-center gap-1 rounded-lg border border-primary/25 bg-primary-light/40 px-2.5 py-1.5 text-xs font-bold text-primary hover:bg-primary-light transition cursor-pointer"
+                            >
+                                <span>
+                                    {availabilityFilter === 'available'
+                                        ? 'Filter: Available'
+                                        : 'Filter: On a Job'}
+                                </span>
+                                <RotateCcw size={12} />
+                            </button>
+                        )}
                     </div>
                 }
                 emptyMessage={
-                    list.length === 0
+                    allTechs.length === 0
                         ? isSuperAdmin
-                            ? 'No technicians found in super admin directory'
-                            : 'No technicians yet'
+                            ? 'No Skornet in-house technicians registered yet'
+                            : 'No owner technicians found'
                         : 'No technicians match your search or filters'
                 }
                 emptySubMessage={
-                    list.length === 0
+                    allTechs.length === 0
                         ? isSuperAdmin
-                            ? 'No technicians have been registered across any owners yet.'
-                            : 'No technicians have been onboarded yet.'
+                            ? 'Register Skornet technicians here to handle transferred work orders.'
+                            : 'Technicians registered under business owners will appear here.'
                         : 'Try clearing your search or switching the verification tab.'
                 }
             />
@@ -955,7 +1054,7 @@ export default function TechnicianList({
                                 <button
                                     type="button"
                                     onClick={() => setInspectTech(null)}
-                                    className="rounded-lg border border-border p-1.5 text-muted hover:bg-neutral-light hover:text-text ml-2"
+                                    className="rounded-lg border border-border p-1.5 text-muted hover:bg-neutral-light hover:text-text ml-2 cursor-pointer"
                                 >
                                     <X size={18} />
                                 </button>
@@ -968,7 +1067,9 @@ export default function TechnicianList({
                                     <Clock size={16} className="text-amber-600 shrink-0" />
                                     <div>
                                         <p className="font-bold text-amber-900">Verification Pending Review</p>
-                                        <p className="text-amber-700 text-[11px]">This technician's registration is pending administrator review and approval.</p>
+                                        <p className="text-amber-700 text-[11px]">
+                                            This technician&apos;s registration is pending administrator review and approval.
+                                        </p>
                                     </div>
                                 </div>
                             </div>
@@ -984,7 +1085,6 @@ export default function TechnicianList({
                         )}
 
                         <div className="mt-5 space-y-5">
-                            {/* Personal Details */}
                             <div>
                                 <h4 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-muted flex items-center gap-1.5">
                                     <User size={14} className="text-primary" /> Personal Details
@@ -1019,7 +1119,7 @@ export default function TechnicianList({
 
                                     {inspectTech.fatherName && (
                                         <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
-                                            <span className="text-[11px] font-bold uppercase text-muted">Father's Name</span>
+                                            <span className="text-[11px] font-bold uppercase text-muted">Father&apos;s Name</span>
                                             <p className="mt-0.5 font-semibold text-text">
                                                 {formatCleanValue(inspectTech.fatherName)}
                                             </p>
@@ -1028,7 +1128,7 @@ export default function TechnicianList({
 
                                     {inspectTech.motherName && (
                                         <div className="rounded-xl border border-border/70 bg-neutral-light/30 p-3">
-                                            <span className="text-[11px] font-bold uppercase text-muted">Mother's Name</span>
+                                            <span className="text-[11px] font-bold uppercase text-muted">Mother&apos;s Name</span>
                                             <p className="mt-0.5 font-semibold text-text">
                                                 {formatCleanValue(inspectTech.motherName)}
                                             </p>
@@ -1056,32 +1156,32 @@ export default function TechnicianList({
                                         </p>
                                     </div>
 
-                                    {(inspectTech.ownerName || inspectTech.ownerId) && (
-                                        <div className="rounded-xl border border-primary/25 bg-primary-light/25 p-3.5 sm:col-span-2">
-                                            <span className="text-[11px] font-bold uppercase text-primary flex items-center gap-1.5">
-                                                <Building2 size={13} /> Associated Owner
-                                            </span>
-                                            <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
-                                                <p className="text-xs font-bold text-text">
-                                                    {inspectTech.ownerName || `Owner #${inspectTech.ownerId}`}
+                                    <div className="rounded-xl border border-primary/25 bg-primary-light/25 p-3.5 sm:col-span-2">
+                                        <span className="text-[11px] font-bold uppercase text-primary flex items-center gap-1.5">
+                                            <Building2 size={13} /> Organization / Pool
+                                        </span>
+                                        <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+                                            <p className="text-xs font-bold text-text">
+                                                {inspectTech.ownerName ||
+                                                    (inspectTech.ownerId
+                                                        ? `Owner #${inspectTech.ownerId}`
+                                                        : 'Skornet In-House Technician Pool')}
+                                            </p>
+                                            {(inspectTech.ownerPhone || inspectTech.ownerEmail) && (
+                                                <p className="text-xs text-muted font-medium tabular-nums">
+                                                    {[
+                                                        formatIndianPhone(inspectTech.ownerPhone),
+                                                        inspectTech.ownerEmail,
+                                                    ]
+                                                        .filter(Boolean)
+                                                        .join(' · ')}
                                                 </p>
-                                                {(inspectTech.ownerPhone || inspectTech.ownerEmail) && (
-                                                    <p className="text-xs text-muted font-medium tabular-nums">
-                                                        {[
-                                                            formatIndianPhone(inspectTech.ownerPhone),
-                                                            inspectTech.ownerEmail,
-                                                        ]
-                                                            .filter(Boolean)
-                                                            .join(' · ')}
-                                                    </p>
-                                                )}
-                                            </div>
+                                            )}
                                         </div>
-                                    )}
+                                    </div>
                                 </div>
                             </div>
 
-                            {/* Employment & Work Details */}
                             <div>
                                 <h4 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-muted flex items-center gap-1.5">
                                     <Briefcase size={14} className="text-primary" /> Employment & Experience
@@ -1128,8 +1228,8 @@ export default function TechnicianList({
                                             {inspectTech.experienceYears === null
                                                 ? 'Not provided'
                                                 : inspectTech.experienceYears === 0
-                                                    ? 'Fresher'
-                                                    : `${inspectTech.experienceYears} ${inspectTech.experienceYears === 1 ? 'Year' : 'Years'}`}
+                                                  ? 'Fresher'
+                                                  : `${inspectTech.experienceYears} ${inspectTech.experienceYears === 1 ? 'Year' : 'Years'}`}
                                         </p>
                                     </div>
 
@@ -1147,7 +1247,10 @@ export default function TechnicianList({
                                             <span className="text-[11px] font-bold uppercase text-muted">Languages Known</span>
                                             <div className="mt-1.5 flex flex-wrap gap-1.5">
                                                 {inspectTech.languages.map((l) => (
-                                                    <span key={l.name} className="inline-flex rounded-md bg-neutral-light px-2.5 py-0.5 text-xs font-semibold text-text">
+                                                    <span
+                                                        key={l.name}
+                                                        className="inline-flex rounded-md bg-neutral-light px-2.5 py-0.5 text-xs font-semibold text-text"
+                                                    >
                                                         {l.name}{' '}
                                                         <span className="ml-1 font-normal capitalize text-muted">
                                                             ({l.proficiency})
@@ -1160,7 +1263,6 @@ export default function TechnicianList({
                                 </div>
                             </div>
 
-                            {/* Skills & Specialization */}
                             <div>
                                 <h4 className="mb-2.5 text-xs font-bold uppercase tracking-wider text-muted flex items-center gap-1.5">
                                     <BadgeCheck size={14} className="text-primary" /> Skills & Specializations
@@ -1197,7 +1299,7 @@ export default function TechnicianList({
                             <button
                                 type="button"
                                 onClick={() => setInspectTech(null)}
-                                className="rounded-xl border border-border px-5 py-2 text-xs font-bold text-text hover:bg-neutral-light"
+                                className="rounded-xl border border-border px-5 py-2 text-xs font-bold text-text hover:bg-neutral-light cursor-pointer"
                             >
                                 Close Profile
                             </button>
@@ -1237,7 +1339,7 @@ export default function TechnicianList({
                         </div>
 
                         <p className="mt-4 text-xs text-text leading-relaxed">
-                            Please specify the reason for rejecting this technician's registration. The technician's verification status will be updated to rejected.
+                            Please specify the reason for rejecting this technician&apos;s registration. The technician&apos;s verification status will be updated to rejected.
                         </p>
 
                         <div className="mt-3">

@@ -26,7 +26,11 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
             ? [
                   { name: 'Owners', path: '/owner', icon: Building2 },
                   { name: 'Users', path: '/users', icon: Users },
-                  { name: 'Super Admin Technicians', path: '/super-admin/technicians', icon: ShieldCheck },
+                  {
+                      name: 'Super Admin Technicians',
+                      path: '/super-admin/technicians',
+                      icon: ShieldCheck,
+                  },
               ]
             : []),
         { name: isOwner ? 'My Technicians' : 'Technicians', path: '/technician', icon: Wrench },
@@ -37,23 +41,24 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
     const roleDisplay = isSuperAdmin
         ? 'Super Admin'
         : isAdmin
-            ? 'Admin'
-            : isOwner
-                ? 'Owner'
-                : (user?.role || 'User')
+          ? 'Admin'
+          : isOwner
+            ? 'Owner'
+            : user?.role || 'User'
 
     return (
         <>
             {open && (
                 <button
+                    type="button"
                     aria-label="Close sidebar overlay"
                     onClick={onClose}
-                    className="fixed inset-0 z-40 bg-black/40 lg:hidden"
+                    className="fixed inset-0 z-40 bg-black/40 transition-opacity lg:hidden"
                 />
             )}
 
             <aside
-                className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-border bg-surface transition-transform duration-300 lg:z-30 lg:translate-x-0 ${
+                className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-border bg-surface shadow-xl transition-transform duration-300 ease-in-out lg:z-30 lg:shadow-none ${
                     open ? 'translate-x-0' : '-translate-x-full'
                 }`}
             >
@@ -70,7 +75,7 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
                         type="button"
                         onClick={onClose}
                         aria-label="Close sidebar"
-                        className="rounded-lg p-2 text-muted hover:bg-background hover:text-text lg:hidden"
+                        className="rounded-lg p-2 text-muted hover:bg-background hover:text-text transition cursor-pointer"
                     >
                         <X size={20} />
                     </button>
@@ -81,7 +86,9 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
                         <NavLink
                             key={path}
                             to={path}
-                            onClick={onClose}
+                            onClick={() => {
+                                if (window.innerWidth < 1024) onClose()
+                            }}
                             className={({ isActive }) =>
                                 `flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${
                                     isActive
@@ -107,9 +114,7 @@ export default function Sidebar({ open, onClose }: SidebarProps) {
                             </span>
                         </div>
                     </div>
-                    <div className="px-2 text-[10px] text-muted">
-                        Skornet © 2026
-                    </div>
+                    <div className="px-2 text-[10px] text-muted">Skornet © 2026</div>
                 </div>
             </aside>
         </>
