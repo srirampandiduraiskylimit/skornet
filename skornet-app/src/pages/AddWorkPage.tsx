@@ -13,7 +13,10 @@ import {
 
 import type { CreateJobPayload, JobResponse, Technician, WorkForm } from '../types/work.types'
 import { createJobService, getWorkApiError } from '../services/work.service'
-import { getTechniciansService } from '../services/technician.service'
+import {
+    getTechniciansService,
+    getAvailableTechniciansService,
+} from '../services/technician.service'
 
 interface AddWorkPageProps {
     onCancel?: () => void
@@ -86,13 +89,37 @@ export default function AddWorkPage({
     const [successNotice, setSuccessNotice] = useState('')
 
     const [technicians, setTechnicians] = useState<Technician[]>([])
+    const [availableTechnicians, setAvailableTechnicians] = useState<Technician[]>([])
     const [isLoadingTechnicians, setIsLoadingTechnicians] = useState(false)
 
-    // Load available technicians
+    // Load available technicians via /api/v1/technicians/available
     useEffect(() => {
         let isMounted = true
         const fetchTechs = async () => {
             setIsLoadingTechnicians(true)
+            let availableFetchFailed = false
+            try {
+                // Fetch specifically available technicians
+                const availRes = await getAvailableTechniciansService({ page: 1, size: 50 })
+                if (isMounted) {
+                    const availList = (availRes.items ?? availRes.technicians ?? [])
+                        .filter((t) => {
+                            const status = String(t.availability_status ?? '').trim().toLowerCase()
+                            return status ? status === 'available' : t.is_available !== false
+                        })
+                        .map((t) => ({
+                            id: t.id,
+                            full_name: t.full_name || t.name || '',
+                            is_available: true,
+                            is_active: t.is_active ?? true,
+                        })) as unknown as Technician[]
+                    setAvailableTechnicians(availList)
+                }
+            } catch (err) {
+                availableFetchFailed = true
+                console.warn('Could not load available technicians:', err)
+            }
+
             try {
                 const response = await getTechniciansService()
                 if (!isMounted) return
@@ -114,6 +141,15 @@ export default function AddWorkPage({
                     (Array.isArray(response) ? response : [])
 
                 setTechnicians(list)
+
+                if (availableFetchFailed) {
+                    setAvailableTechnicians(
+                        list.filter((t: any) => {
+                            const status = String(t.availability_status ?? '').trim().toLowerCase()
+                            return status ? status === 'available' : t.is_available === true
+                        }),
+                    )
+                }
             } catch (err) {
                 console.warn('Could not load technicians list:', err)
             } finally {
@@ -621,18 +657,37 @@ export default function AddWorkPage({
 
                         {/* Assign Technician */}
                         <div className="sm:col-span-2 lg:col-span-3">
-                            <label className={labelClass}>Assign Technician (Optional)</label>
+                            <div className="flex items-center justify-between">
+                                <label className={labelClass}>Assign Technician (Optional)</label>
+                                <span className="text-[11px] font-semibold text-emerald-600 flex items-center gap-1">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                                    {availableTechnicians.length} Available Now
+                                </span>
+                            </div>
                             <select
                                 value={form.technicianId}
                                 onChange={(e) => setField('technicianId', e.target.value)}
                                 className={inputClass()}
                             >
                                 <option value="">-- Leave Unassigned --</option>
-                                {technicians.map((tech) => (
-                                    <option key={tech.id} value={String(tech.id)}>
-                                        {tech.full_name} {tech.is_available === false ? '(Busy)' : '(Available)'}
-                                    </option>
-                                ))}
+                                {availableTechnicians.length > 0 && (
+                                    <optgroup label="Available Technicians (/api/v1/technicians/available)">
+                                        {availableTechnicians.map((tech) => (
+                                            <option key={`avail_${tech.id}`} value={String(tech.id)}>
+                                                ✓ {tech.full_name} (Available)
+                                            </option>
+                                        ))}
+                                    </optgroup>
+                                )}
+                                <optgroup label="Unavailable Technicians">
+                                    {technicians
+                                        .filter((t) => !availableTechnicians.some((a) => String(a.id) === String(t.id)))
+                                        .map((tech) => (
+                                            <option key={tech.id} value={String(tech.id)}>
+                                                {tech.full_name} {tech.is_available === false ? '(Unavailable)' : ''}
+                                            </option>
+                                        ))}
+                                </optgroup>
                             </select>
                             {isLoadingTechnicians && (
                                 <p className="mt-1 text-[11px] text-muted flex items-center gap-1">

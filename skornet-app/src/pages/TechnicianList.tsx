@@ -548,17 +548,17 @@ export default function TechnicianList({
             {
                 id: 'availability',
                 header: 'Availability',
-                accessorFn: (t) =>
-                    !t.isActive
-                        ? 'Inactive'
-                        : t.isAvailable
-                            ? 'Available'
-                            : 'On a job',
+                accessorFn: (t) => {
+                    if (!t.isActive) return 'Inactive'
+                    if (t.isAvailable) return 'Available'
+                    return t.availabilityStatus?.toLowerCase() === 'on_job' ? 'On a job' : 'Unavailable'
+                },
                 enableSorting: true,
                 enableFiltering: true,
                 filterType: 'select',
                 filterOptions: [
                     { label: 'Available', value: 'Available' },
+                    { label: 'Unavailable', value: 'Unavailable' },
                     { label: 'On a job', value: 'On a job' },
                     { label: 'Inactive', value: 'Inactive' },
                 ],
@@ -566,6 +566,8 @@ export default function TechnicianList({
                     if (!row.isActive) {
                         return <span className="text-xs text-muted">Inactive</span>
                     }
+                    const unavailableLabel =
+                        row.availabilityStatus?.toLowerCase() === 'on_job' ? 'On a job' : 'Unavailable'
                     return row.isAvailable ? (
                         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-text">
                             <span className="h-2 w-2 rounded-full bg-success" />
@@ -574,7 +576,7 @@ export default function TechnicianList({
                     ) : (
                         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted">
                             <span className="h-2 w-2 rounded-full bg-neutral" />
-                            On a job
+                            {unavailableLabel}
                         </span>
                     )
                 },

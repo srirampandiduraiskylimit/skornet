@@ -1568,7 +1568,7 @@ function OwnerDashboard() {
                                                 ) : (
                                                     <span className="inline-flex items-center gap-1.5 text-primary font-semibold text-xs">
                                                         <span className="h-2 w-2 rounded-full bg-primary" />
-                                                        On Job
+                                                        {tech.availabilityStatus?.toLowerCase() === 'on_job' ? 'On Job' : 'Unavailable'}
                                                     </span>
                                                 )
                                             ) : (

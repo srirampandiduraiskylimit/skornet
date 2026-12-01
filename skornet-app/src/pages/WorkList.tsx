@@ -3,6 +3,7 @@ import type { FormEvent } from 'react'
 import {
     AlertTriangle,
     ArrowRightLeft,
+    BadgeCheck,
     Briefcase,
     CalendarDays,
     CheckCircle2,
@@ -15,9 +16,11 @@ import {
     Phone,
     Plus,
     RefreshCw,
+    Shield,
     Trash2,
     UploadCloud,
     User,
+    Users,
     Wrench,
     X,
 } from 'lucide-react'
@@ -30,7 +33,10 @@ import {
     transferJobService,
     updateJobService,
 } from '../services/work.service'
-import { getTechniciansService } from '../services/technician.service'
+import {
+    getTechniciansService,
+    getAvailableTechniciansService,
+} from '../services/technician.service'
 import { useAuth } from '../context/AuthContext'
 import type { JobResponse, Technician, UpdateJobPayload } from '../types/work.types'
 import AddWorkPage from './AddWorkPage'
@@ -117,11 +123,50 @@ export default function WorkList() {
 
     // Technicians for assignment/editing
     const [technicians, setTechnicians] = useState<Technician[]>([])
+    const [availableTechnicians, setAvailableTechnicians] = useState<any[]>([])
+    const [isLoadingAvailableTechs, setIsLoadingAvailableTechs] = useState(false)
+    const [selectedTechProfile, setSelectedTechProfile] = useState<any | null>(null)
 
-    // Load available technicians for assignment/editing
+    // Load available technicians via /api/v1/technicians/available
     useEffect(() => {
         let isMounted = true
         const fetchTechs = async () => {
+            setIsLoadingAvailableTechs(true)
+            let availableFetchFailed = false
+            try {
+                // Fetch specifically available technicians
+                const availRes = await getAvailableTechniciansService({ page: 1, size: 50 })
+                if (isMounted) {
+                    const availList = (availRes.items ?? availRes.technicians ?? [])
+                        .filter((t: any) => {
+                            const status = String(t.availability_status ?? '').trim().toLowerCase()
+                            return status ? status === 'available' : t.is_available !== false
+                        })
+                        .map((t: any) => ({
+                            id: t.id,
+                            full_name: t.full_name || t.fullName || t.name || 'Technician',
+                            username: t.username || '',
+                            employee_code: t.employee_code || t.employeeCode || '',
+                            phone: t.phone || t.mobile_number || t.mobileNo || '',
+                            email: t.email || t.email_address || '',
+                            city: t.city || '',
+                            state: t.state || '',
+                            address: t.address || t.residential_address || '',
+                            experience_years: t.experience_years ?? t.years_of_experience ?? null,
+                            specializations: Array.isArray(t.specialization) ? t.specialization : (Array.isArray(t.specializations) ? t.specializations : []),
+                            availability_status: 'available',
+                            is_available: true,
+                            is_active: t.is_active ?? true,
+                        }))
+                    setAvailableTechnicians(availList)
+                }
+            } catch (err) {
+                availableFetchFailed = true
+                console.warn('Could not load available technicians via /api/v1/technicians/available:', err)
+            } finally {
+                if (isMounted) setIsLoadingAvailableTechs(false)
+            }
+
             try {
                 const response = await getTechniciansService()
                 if (!isMounted) return
@@ -140,6 +185,15 @@ export default function WorkList() {
                     raw?.data?.items ??
                     (Array.isArray(response) ? response : [])
                 setTechnicians(list)
+
+                if (availableFetchFailed) {
+                    setAvailableTechnicians(
+                        list.filter((t: any) => {
+                            const status = String(t.availability_status ?? '').trim().toLowerCase()
+                            return status ? status === 'available' : t.is_available === true
+                        }),
+                    )
+                }
             } catch (err) {
                 console.warn('Could not load technicians:', err)
             }
@@ -594,8 +648,8 @@ export default function WorkList() {
                                 title="More actions"
                                 aria-label="Open work order actions menu"
                                 className={`inline-flex h-7 w-7 items-center justify-center rounded-lg border transition cursor-pointer ${isMenuOpen
-                                        ? 'border-primary bg-primary/10 text-primary shadow-xs ring-2 ring-primary/25'
-                                        : 'border-border bg-surface text-muted hover:border-text/30 hover:bg-neutral-light hover:text-text'
+                                    ? 'border-primary bg-primary/10 text-primary shadow-xs ring-2 ring-primary/25'
+                                    : 'border-border bg-surface text-muted hover:border-text/30 hover:bg-neutral-light hover:text-text'
                                     }`}
                             >
                                 <MoreHorizontal size={14} />
@@ -771,6 +825,118 @@ export default function WorkList() {
                 </div>
             </section>
 
+            {/* Available Technicians Widget Card - Responsive Profile Avatar UI */}
+            <div className="rounded-2xl border border-border bg-surface p-4 sm:p-5 shadow-card transition-all">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-border/60 pb-3.5">
+                    <div className="flex items-center gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-primary-light text-primary ring-1 ring-primary/20 shadow-2xs">
+                            <Users size={20} />
+                        </div>
+                        <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <h3 className="text-sm font-extrabold tracking-tight text-text">Available Technicians</h3>
+                                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-500/25">
+                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                    {availableTechnicians.length} Ready for Dispatch
+                                </span>
+                            </div>
+                            <p className="text-[11px] text-muted mt-0.5">
+                                Field service specialists currently available to take up new work orders.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                        {isLoadingAvailableTechs && (
+                            <div className="flex items-center gap-1.5 text-xs text-muted">
+                                <RefreshCw size={13} className="animate-spin text-primary" />
+                                <span>Refreshing...</span>
+                            </div>
+                        )}
+                    </div>
+                </div>
+
+                {availableTechnicians.length > 0 ? (
+                    <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
+                        {availableTechnicians.map((t) => {
+                            const initials = t.full_name
+                                ? t.full_name
+                                    .split(' ')
+                                    .filter(Boolean)
+                                    .slice(0, 2)
+                                    .map((n: string) => n[0])
+                                    .join('')
+                                    .toUpperCase()
+                                : 'TC'
+
+                            return (
+                                <div
+                                    key={t.id}
+                                    onClick={() => setSelectedTechProfile(t)}
+                                    className="group relative flex items-center gap-3 rounded-2xl border border-border/80 bg-neutral-light/25 p-3 hover:border-primary/40 hover:bg-primary-light/15 hover:shadow-card transition-all cursor-pointer"
+                                >
+                                    {/* Profile Avatar with Brand Rose Color & Presence Dot */}
+                                    <div className="relative shrink-0">
+                                        <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary text-white font-extrabold text-xs shadow-xs ring-2 ring-primary/20 group-hover:scale-105 transition-transform">
+                                            {initials}
+                                        </div>
+                                        <span
+                                            className="absolute -bottom-0.5 -right-0.5 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-surface ring-2 ring-surface shadow-2xs"
+                                            title="Available Now"
+                                        >
+                                            <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                                        </span>
+                                    </div>
+
+                                    {/* Profile Details */}
+                                    <div className="min-w-0 flex-1">
+                                        <div className="flex items-center justify-between gap-1">
+                                            <p className="font-bold text-text text-xs truncate group-hover:text-primary transition-colors">
+                                                {t.full_name}
+                                            </p>
+                                            {t.employee_code && (
+                                                <span className="rounded bg-neutral-light px-1.5 py-0.2 text-[9px] font-mono font-bold text-muted shrink-0">
+                                                    {t.employee_code}
+                                                </span>
+                                            )}
+                                        </div>
+
+                                        <p className="text-[11px] text-muted truncate mt-0.5">
+                                            {t.city ? `${t.city}${t.state ? `, ${t.state}` : ''}` : (t.phone ? `+91 ${t.phone}` : 'Available for jobs')}
+                                        </p>
+
+                                        <div className="mt-1 flex items-center gap-1.5">
+                                            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600">
+                                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                                                Available
+                                            </span>
+                                            {t.experience_years !== null && t.experience_years !== undefined && (
+                                                <>
+                                                    <span className="text-muted/40">•</span>
+                                                    <span className="text-[10px] text-muted font-medium">
+                                                        {t.experience_years === 0 ? 'Fresher' : `${t.experience_years} yrs`}
+                                                    </span>
+                                                </>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            )
+                        })}
+                    </div>
+                ) : (
+                    <div className="mt-4 flex flex-col items-center justify-center rounded-2xl border border-dashed border-border py-8 px-4 text-center">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-neutral-light text-muted mb-2">
+                            <Users size={18} />
+                        </div>
+                        <p className="text-xs font-semibold text-text">No available technicians right now</p>
+                        <p className="text-[11px] text-muted max-w-sm mt-0.5">
+                            All field technicians are currently assigned to active jobs or marked inactive.
+                        </p>
+                    </div>
+                )}
+            </div>
+
             {/* MuiReactTable Implementation matching OwnerDetails and TechnicianList */}
             {isLoading ? (
                 <div className="flex flex-col items-center justify-center rounded-2xl border border-border bg-surface p-16 shadow-card">
@@ -806,8 +972,8 @@ export default function WorkList() {
                                         aria-selected={statusFilter === t.key}
                                         onClick={() => setStatusFilter(t.key)}
                                         className={`rounded-md px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${statusFilter === t.key
-                                                ? 'bg-surface text-text shadow-2xs font-bold'
-                                                : 'text-muted hover:text-text'
+                                            ? 'bg-surface text-text shadow-2xs font-bold'
+                                            : 'text-muted hover:text-text'
                                             }`}
                                     >
                                         {t.label}{' '}
@@ -1256,18 +1422,37 @@ export default function WorkList() {
                                         </select>
                                     </div>
                                     <div className="sm:col-span-2">
-                                        <label className="block text-[11px] font-bold text-text">Assign Technician</label>
+                                        <div className="flex items-center justify-between">
+                                            <label className="block text-[11px] font-bold text-text">Assign Technician</label>
+                                            <span className="text-[10px] text-emerald-600 font-semibold flex items-center gap-1">
+                                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                                                {availableTechnicians.length} Available
+                                            </span>
+                                        </div>
                                         <select
                                             value={String(editForm.technician_id || '')}
                                             onChange={(e) => setEditForm((prev) => ({ ...prev, technician_id: e.target.value ? e.target.value : null }))}
                                             className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text outline-none focus:border-primary"
                                         >
                                             <option value="">-- Unassigned --</option>
-                                            {technicians.map((t) => (
-                                                <option key={t.id} value={String(t.id)}>
-                                                    {t.full_name} {t.is_available === false ? '(Busy)' : '(Available)'}
-                                                </option>
-                                            ))}
+                                            {availableTechnicians.length > 0 && (
+                                                <optgroup label="Available Technicians (/api/v1/technicians/available)">
+                                                    {availableTechnicians.map((t) => (
+                                                        <option key={`avail_${t.id}`} value={String(t.id)}>
+                                                            ✓ {t.full_name} (Available)
+                                                        </option>
+                                                    ))}
+                                                </optgroup>
+                                            )}
+                                            <optgroup label="Unavailable Technicians">
+                                                {technicians
+                                                    .filter((t) => !availableTechnicians.some((a) => String(a.id) === String(t.id)))
+                                                    .map((t) => (
+                                                        <option key={t.id} value={String(t.id)}>
+                                                            {t.full_name} {t.is_available === false ? '(Unavailable)' : ''}
+                                                        </option>
+                                                    ))}
+                                            </optgroup>
                                         </select>
                                     </div>
                                     <div className="sm:col-span-2">
@@ -1440,6 +1625,125 @@ export default function WorkList() {
                                     Yes, Delete Order
                                 </button>
                             </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Quick Profile Modal for Available Technician */}
+            {selectedTechProfile && (
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+                    onClick={() => setSelectedTechProfile(null)}
+                >
+                    <div
+                        className="relative max-h-[90vh] w-full max-w-md overflow-hidden rounded-3xl border border-border bg-surface p-6 shadow-2xl animate-in fade-in zoom-in-95"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <button
+                            type="button"
+                            onClick={() => setSelectedTechProfile(null)}
+                            className="absolute right-4 top-4 rounded-xl border border-border p-1.5 text-muted hover:bg-neutral-light hover:text-text transition"
+                        >
+                            <X size={16} />
+                        </button>
+
+                        <div className="flex items-center gap-3.5">
+                            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-primary text-lg font-black text-white shadow-md ring-4 ring-primary/10">
+                                {selectedTechProfile.full_name
+                                    ? selectedTechProfile.full_name
+                                        .split(' ')
+                                        .filter(Boolean)
+                                        .slice(0, 2)
+                                        .map((n: string) => n[0])
+                                        .join('')
+                                        .toUpperCase()
+                                    : 'TC'}
+                            </div>
+                            <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                    <h3 className="text-base font-extrabold text-text truncate">
+                                        {selectedTechProfile.full_name}
+                                    </h3>
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-500/25">
+                                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                                        Available
+                                    </span>
+                                </div>
+                                <p className="text-xs text-muted font-mono mt-0.5">
+                                    {selectedTechProfile.employee_code ? `Code: ${selectedTechProfile.employee_code} • ` : ''}ID #{selectedTechProfile.id}
+                                </p>
+                            </div>
+                        </div>
+
+                        <div className="mt-5 space-y-2.5 text-xs border-t border-border/70 pt-4">
+                            {selectedTechProfile.phone && (
+                                <div className="flex items-center justify-between rounded-xl bg-neutral-light/50 p-2.5">
+                                    <span className="font-semibold text-muted flex items-center gap-1.5">
+                                        <Phone size={13} className="text-primary" /> Mobile
+                                    </span>
+                                    <span className="font-bold text-text tabular-nums">+91 {selectedTechProfile.phone}</span>
+                                </div>
+                            )}
+
+                            {selectedTechProfile.email && (
+                                <div className="flex items-center justify-between rounded-xl bg-neutral-light/50 p-2.5">
+                                    <span className="font-semibold text-muted flex items-center gap-1.5">
+                                        <Mail size={13} className="text-primary" /> Email
+                                    </span>
+                                    <span className="font-semibold text-text truncate max-w-[200px]">{selectedTechProfile.email}</span>
+                                </div>
+                            )}
+
+                            {(selectedTechProfile.city || selectedTechProfile.address) && (
+                                <div className="flex items-center justify-between rounded-xl bg-neutral-light/50 p-2.5">
+                                    <span className="font-semibold text-muted flex items-center gap-1.5">
+                                        <MapPin size={13} className="text-primary" /> Location
+                                    </span>
+                                    <span className="font-semibold text-text truncate max-w-[200px]">
+                                        {[selectedTechProfile.address, selectedTechProfile.city, selectedTechProfile.state].filter(Boolean).join(', ')}
+                                    </span>
+                                </div>
+                            )}
+
+                            {selectedTechProfile.experience_years !== null && selectedTechProfile.experience_years !== undefined && (
+                                <div className="flex items-center justify-between rounded-xl bg-neutral-light/50 p-2.5">
+                                    <span className="font-semibold text-muted flex items-center gap-1.5">
+                                        <Shield size={13} className="text-primary" /> Experience
+                                    </span>
+                                    <span className="font-bold text-text">
+                                        {selectedTechProfile.experience_years === 0 ? 'Fresher' : `${selectedTechProfile.experience_years} Years`}
+                                    </span>
+                                </div>
+                            )}
+
+                            {selectedTechProfile.specializations?.length > 0 && (
+                                <div className="rounded-xl bg-neutral-light/50 p-2.5">
+                                    <span className="font-semibold text-muted flex items-center gap-1.5 mb-1.5">
+                                        <BadgeCheck size={13} className="text-primary" /> Specializations
+                                    </span>
+                                    <div className="flex flex-wrap gap-1">
+                                        {selectedTechProfile.specializations.map((spec: string) => (
+                                            <span
+                                                key={spec}
+                                                className="rounded-md bg-surface px-2 py-0.5 text-[10px] font-bold text-text ring-1 ring-border capitalize"
+                                            >
+                                                {String(spec).replace(/_/g, ' ')}
+                                            </span>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="mt-5 flex justify-end">
+                            <button
+                                type="button"
+                                onClick={() => setSelectedTechProfile(null)}
+                                className="rounded-xl border border-border px-4 py-2 text-xs font-bold text-text hover:bg-neutral-light transition cursor-pointer"
+                            >
+                                Close
+                            </button>
                         </div>
                     </div>
                 </div>

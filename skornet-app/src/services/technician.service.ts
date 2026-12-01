@@ -21,6 +21,34 @@ function toText(value: unknown): string {
     return String(value)
 }
 
+function resolveAvailability(item: Record<string, unknown>): {
+    availabilityStatus: string
+    isAvailable: boolean
+} {
+    const rawStatus = toText(item.availability_status ?? item.availabilityStatus).trim()
+    const normalizedStatus = rawStatus.toLowerCase()
+
+    if (normalizedStatus) {
+        return {
+            availabilityStatus: normalizedStatus,
+            isAvailable: normalizedStatus === 'available',
+        }
+    }
+
+    const explicitBool = item.is_available ?? item.isAvailable
+    if (typeof explicitBool === 'boolean') {
+        return {
+            availabilityStatus: explicitBool ? 'available' : 'unavailable',
+            isAvailable: explicitBool,
+        }
+    }
+
+    return {
+        availabilityStatus: 'available',
+        isAvailable: true,
+    }
+}
+
 export function mapSpecializationToApi(spec: Specialization): ApiSpecialization {
     switch (spec) {
         case 'Installation':
@@ -104,6 +132,15 @@ export function toApiTechnician(item: Record<string, unknown>): ApiTechnician {
     const email = (item.email ?? item.email_address ?? item.email_id ?? null) as string | null
     const address = toText(item.address ?? item.residential_address ?? item.residentialAddress ?? item.addressLine)
     const employeeCode = toText(item.employee_code ?? item.employeeCode)
+    const { availabilityStatus, isAvailable } = resolveAvailability(item)
+    const verificationStatus = toText(
+        item.verification_status ??
+        item.verificationStatus ??
+        item.registration_status ??
+        item.registrationStatus ??
+        item.status ??
+        (item.is_active ? 'approved' : 'pending'),
+    )
 
     return {
         ...item,
@@ -161,11 +198,11 @@ export function toApiTechnician(item: Record<string, unknown>): ApiTechnician {
         languages: Array.isArray(item.languages) ? item.languages : [],
         is_active: Boolean(item.is_active ?? item.isActive ?? true),
         isActive: Boolean(item.is_active ?? item.isActive ?? true),
-        is_available: toText(item.availability_status).toLowerCase() === 'available' || Boolean(item.is_available ?? item.isAvailable ?? true),
-        isAvailable: toText(item.availability_status).toLowerCase() === 'available' || Boolean(item.is_available ?? item.isAvailable ?? true),
-        availability_status: toText(item.availability_status ?? (item.is_available ? 'available' : 'on_job')),
-        verification_status: toText(item.verification_status ?? item.verificationStatus ?? item.status ?? (item.is_active ? 'approved' : 'pending')),
-        verificationStatus: toText(item.verification_status ?? item.verificationStatus ?? item.status ?? (item.is_active ? 'approved' : 'pending')),
+        is_available: isAvailable,
+        isAvailable,
+        availability_status: availabilityStatus,
+        verification_status: verificationStatus,
+        verificationStatus,
         created_at: toText(item.created_at ?? item.createdAt),
         updated_at: toText(item.updated_at ?? item.updatedAt),
     }
@@ -211,11 +248,17 @@ export function toUiTechnician(item: Record<string, unknown>) {
     const phone = toText(item.phone ?? item.mobile_number ?? item.mobileNo)
     const email = item.email ? String(item.email) : item.email_address ? String(item.email_address) : null
     const address = toText(item.address ?? item.residential_address ?? item.residentialAddress ?? item.addressLine)
-    const status = toText(item.verification_status ?? item.verificationStatus ?? item.status ?? (item.is_active ? 'approved' : 'pending')).toLowerCase()
+    const status = toText(
+        item.verification_status ??
+        item.verificationStatus ??
+        item.registration_status ??
+        item.registrationStatus ??
+        item.status ??
+        (item.is_active ? 'approved' : 'pending'),
+    ).toLowerCase()
     const validStatus = ['pending', 'approved', 'rejected'].includes(status) ? (status as 'pending' | 'approved' | 'rejected') : 'approved'
 
-    const availabilityStatus = toText(item.availability_status ?? (item.is_available ? 'available' : 'on_job'))
-    const isAvailable = availabilityStatus.toLowerCase() === 'available' || Boolean(item.is_available ?? item.isAvailable ?? true)
+    const { availabilityStatus, isAvailable } = resolveAvailability(item)
 
     return {
         id,
@@ -707,6 +750,181 @@ export async function rejectTechnicianService(
 
     throw new Error(getApiErrorMessage(lastError, 'Failed to reject technician'))
 }
+
+/**
+ * GET /api/v1/technicians/available
+ * Fetch available technicians (e.g. for work order assignment).
+ */
+export async function getAvailableTechniciansService(
+    params: GetTechniciansParams = {},
+): Promise<GetTechniciansResult> {
+    const page = Math.max(1, params.page ?? 1)
+    const size = Math.min(100, Math.max(1, params.page_size ?? params.size ?? 15))
+
+    try {
+        const queryParams: Record<string, unknown> = {
+            page,
+            size,
+            page_size: size,
+            ...(params.search?.trim() ? { search: params.search.trim() } : {}),
+            ...(params.owner_id ? { owner_id: params.owner_id } : {}),
+            ...(params.specialization?.trim() ? { specialization: params.specialization.trim() } : {}),
+        }
+
+        let response: { data: unknown }
+        try {
+            response = await axiosInstance.get<unknown>('/api/v1/technicians/available', {
+                params: queryParams,
+            })
+        } catch (err: unknown) {
+            if (axios.isAxiosError(err) && (err.response?.status === 404 || err.response?.status === 307)) {
+                try {
+                    response = await axiosInstance.get<unknown>('/api/v1/technicians/available/', {
+                        params: queryParams,
+                    })
+                } catch {
+                    // Fallback to legacy owner route or query param
+                    response = await axiosInstance.get<unknown>('/api/v1/owner/technicians/available', {
+                        params: queryParams,
+                    })
+                }
+            } else {
+                throw err
+            }
+        }
+
+        const data = response.data
+
+        if (Array.isArray(data)) {
+            const technicians = data.filter(isRecord).map(toApiTechnician)
+            return {
+                items: technicians,
+                technicians,
+                total: technicians.length,
+                page,
+                size,
+                page_size: size,
+            }
+        }
+
+        if (!isRecord(data)) {
+            throw new Error('The available technicians API returned an unexpected response.')
+        }
+
+        const rawList = data.items ?? data.technicians ?? data.results ?? data.data
+        if (!Array.isArray(rawList)) {
+            throw new Error('Could not find technicians list in the API response.')
+        }
+
+        const technicians = rawList.filter(isRecord).map(toApiTechnician)
+        const rawTotal = data.total ?? data.total_count ?? data.count
+        const rawPageSize = data.page_size ?? data.size
+        const rawPage = data.page
+
+        return {
+            items: technicians,
+            technicians,
+            total:
+                typeof rawTotal === 'number' && Number.isFinite(rawTotal)
+                    ? rawTotal
+                    : technicians.length,
+            page: typeof rawPage === 'number' ? rawPage : page,
+            size: typeof rawPageSize === 'number' ? rawPageSize : size,
+            page_size: typeof rawPageSize === 'number' ? rawPageSize : size,
+            total_pages: typeof data.total_pages === 'number' ? data.total_pages : Math.ceil(technicians.length / size),
+        }
+    } catch (error: unknown) {
+        throw new Error(getApiErrorMessage(error, 'Failed to fetch available technicians'))
+    }
+}
+
+/**
+ * GET /api/v1/technicians/unavailable
+ * Fetch unavailable technicians (e.g. on-job, on-leave, or inactive).
+ */
+export async function getUnavailableTechniciansService(
+    params: GetTechniciansParams = {},
+): Promise<GetTechniciansResult> {
+    const page = Math.max(1, params.page ?? 1)
+    const size = Math.min(100, Math.max(1, params.page_size ?? params.size ?? 15))
+
+    try {
+        const queryParams: Record<string, unknown> = {
+            page,
+            size,
+            page_size: size,
+            ...(params.search?.trim() ? { search: params.search.trim() } : {}),
+            ...(params.owner_id ? { owner_id: params.owner_id } : {}),
+            ...(params.specialization?.trim() ? { specialization: params.specialization.trim() } : {}),
+        }
+
+        let response: { data: unknown }
+        try {
+            response = await axiosInstance.get<unknown>('/api/v1/technicians/unavailable', {
+                params: queryParams,
+            })
+        } catch (err: unknown) {
+            if (axios.isAxiosError(err) && (err.response?.status === 404 || err.response?.status === 307)) {
+                try {
+                    response = await axiosInstance.get<unknown>('/api/v1/technicians/unavailable/', {
+                        params: queryParams,
+                    })
+                } catch {
+                    // Fallback to legacy owner route
+                    response = await axiosInstance.get<unknown>('/api/v1/owner/technicians/unavailable', {
+                        params: queryParams,
+                    })
+                }
+            } else {
+                throw err
+            }
+        }
+
+        const data = response.data
+
+        if (Array.isArray(data)) {
+            const technicians = data.filter(isRecord).map(toApiTechnician)
+            return {
+                items: technicians,
+                technicians,
+                total: technicians.length,
+                page,
+                size,
+                page_size: size,
+            }
+        }
+
+        if (!isRecord(data)) {
+            throw new Error('The unavailable technicians API returned an unexpected response.')
+        }
+
+        const rawList = data.items ?? data.technicians ?? data.results ?? data.data
+        if (!Array.isArray(rawList)) {
+            throw new Error('Could not find technicians list in the API response.')
+        }
+
+        const technicians = rawList.filter(isRecord).map(toApiTechnician)
+        const rawTotal = data.total ?? data.total_count ?? data.count
+        const rawPageSize = data.page_size ?? data.size
+        const rawPage = data.page
+
+        return {
+            items: technicians,
+            technicians,
+            total:
+                typeof rawTotal === 'number' && Number.isFinite(rawTotal)
+                    ? rawTotal
+                    : technicians.length,
+            page: typeof rawPage === 'number' ? rawPage : page,
+            size: typeof rawPageSize === 'number' ? rawPageSize : size,
+            page_size: typeof rawPageSize === 'number' ? rawPageSize : size,
+            total_pages: typeof data.total_pages === 'number' ? data.total_pages : Math.ceil(technicians.length / size),
+        }
+    } catch (error: unknown) {
+        throw new Error(getApiErrorMessage(error, 'Failed to fetch unavailable technicians'))
+    }
+}
+
 
 
 
